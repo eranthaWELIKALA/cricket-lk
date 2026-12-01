@@ -2024,12 +2024,17 @@ async function main(){
     delBtn().click();
     assert(/Delete Sunday Cup\?/.test(cRoot().textContent) && /1 match come off/.test(cRoot().textContent) && /its team goes too/.test(cRoot().textContent)
       && /Admins → Recently deleted/.test(cRoot().textContent) && /7 days/.test(cRoot().textContent), "it says what goes and where it can be restored for 7 days");
-    assert(okBtn().disabled, "Delete stays off until the word is typed");
+    assert(cRoot().querySelector(".confirm-list") && /Reds v Blues/.test(cRoot().querySelector(".confirm-list").textContent), "it lists the matches that go");
+    assert(okBtn().disabled && /Type the tournament's name, Sunday Cup/.test(cRoot().textContent) && /required/.test(cRoot().textContent),
+      "with matches: its name to type and a required reason (supabase/027)");
+    typeIn("confirm", "delete");
+    assert(okBtn().disabled, "\"delete\" isn't enough for a tournament with matches");
+    typeIn("confirm", "  sunday   CUP ");
+    assert(okBtn().disabled, "...nor the name without a reason");
+    typeIn("reason", "   ");
+    assert(okBtn().disabled, "...a blank reason doesn't count");
     typeIn("reason", "Made by mistake");
-    typeIn("confirm", "del");
-    assert(okBtn().disabled, "...all of it");
-    typeIn("confirm", "Delete");
-    assert(!okBtn().disabled, "typed: Delete is on");
+    assert(!okBtn().disabled, "name (any case, extra spaces) and a reason: Delete is on");
     win.eval(`render();`);
     assert(cRoot().querySelector('[data-confirm-field="reason"]').value === "Made by mistake" && !okBtn().disabled, "a re-render keeps what was typed");
 
@@ -2037,18 +2042,30 @@ async function main(){
     win.eval(`__rpcFor.delete_club_tournament = { data: null, error: { code: "PGRST202", message: "not found" } };`);
     okBtn().click();
     await wait(10);
-    assert(/026_recently_deleted/.test(cRoot().textContent) && win.eval("state.view") === "clubTournamentDashboard", "without 026 the sheet stays open and says which SQL to run");
+    assert(/027_guard_tournament_delete/.test(cRoot().textContent) && win.eval("state.view") === "clubTournamentDashboard", "without 027 the sheet stays open and says which SQL to run");
     win.eval(`__rpcFor.delete_club_tournament = { data: { status: "deleted", trashId: "tr1", matchIds: ["km1"] }, error: null }; __rpc = []; render();`);
     okBtn().click();
     await wait(30);
-    assert(JSON.stringify(win.eval(`__calls("delete_club_tournament")`)) === JSON.stringify([["delete_club_tournament", { _tournament_id: "kt", _reason: "Made by mistake" }]]),
-      "it asks the server, with the reason");
+    assert(JSON.stringify(win.eval(`__calls("delete_club_tournament")`)) === JSON.stringify([["delete_club_tournament", { _tournament_id: "kt", _reason: "Made by mistake", _expected_matches: 1 }]]),
+      "it asks the server, with the reason and the number of matches it showed");
     assert(win.eval("state.view") === "home" && win.eval("state.activeClubId") === "c1" && !cRoot().querySelector(".modal")
       && !app().querySelector('[data-action="open-club-tournament"][data-id="kt"]') && app().querySelector('[data-action="open-club-tournament"][data-id="kt2"]'),
       "then the club's Home, which no longer lists it (the other one stays)");
     assert(win.eval(`outbox.length === 0 && !cacheFor().tournaments.kt`), "its queued team change and its read-cache copy are gone");
     assert(win.eval(`!state.matchHistory.km1`), "its match left this phone's archive");
     assert(win.eval(`__calls("club_trash_list").length`) >= 1, "and the club reloads (Recently deleted included)");
+
+    // an empty one: "delete" and no count, so it works on 026 alone; the count is the cloud's matches only
+    assert(win.eval(`tournamentDeleteFields({ name: "X" }, 0).find(f => f.mustBe).mustBe === "delete" && !tournamentDeleteFields({ name: "X" }, 0).some(f => f.required)`),
+      "an empty tournament asks for \"delete\" and an optional reason");
+    assert(win.eval(`tournamentCloudMatches({ matches: [{ id: "a", data: {} }, { id: "b", data: {}, local: true }] }).length`) === 1, "a match only on this phone isn't counted");
+    win.eval(`__rpc = []; __rpcFor.delete_club_tournament = { data: { status: "deleted", trashId: "tr5", matchIds: [] }, error: null };`);
+    const r5 = await win.eval(`deleteClubTournament({ id: "kt5", name: "E", organizer_club_id: "c1", matches: [], teams: [] }, "")`);
+    assert(r5.ok && JSON.stringify(win.eval(`__calls("delete_club_tournament")`)) === JSON.stringify([["delete_club_tournament", { _tournament_id: "kt5", _reason: null }]]),
+      "an empty one sends no count");
+    win.eval(`__rpc = [];`);
+    const r6 = await win.eval(`deleteClubTournament({ id: "kt6", name: "F", organizer_club_id: "c1", matches: [], teams: [] }, " ", 3)`);
+    assert(/Give a reason/.test(r6.error) && win.eval(`__rpc.length`) === 0, "one with matches and no reason never reaches the server");
 
     // made offline, never synced: the delete just drops its queued ops, no server call
     win.eval(`__rpc = []; outbox = [{ id: "o2", kind: "tournament.create", args: { id: "kt3", clubId: "c1", name: "Oops", preset: {} }, userId: "u1", createdAt: 1, failed: false }];`);
