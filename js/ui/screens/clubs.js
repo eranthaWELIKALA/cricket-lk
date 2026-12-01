@@ -66,7 +66,7 @@ const CLUB_WRITE_ACTIONS = new Set([
   "club-new-match-preset", "club-edit-match-preset", "club-delete-match-preset",
   "club-new-tournament-preset", "club-edit-tournament-preset", "club-delete-tournament-preset",
   "club-new-points-preset", "club-edit-points-preset", "club-delete-points-preset", "club-use-points-preset",
-  "cancel-club-invite"
+  "cancel-club-invite", "delete-club-match", "restore-trash"
 ]);
 // Shared with guest tournaments, so they're only refused on a club's own tournament.
 const CLUB_TOURNAMENT_WRITE_ACTIONS = new Set(["open-result-entry", "end-tournament", "reopen-tournament", "delete-tournament"]);
@@ -676,6 +676,7 @@ function renderClubAdmins(){
       <button type="submit" class="ghost small">Invite</button>
     </form>
     ${ui.clubInviteMessage ? `<p class="hint">${escapeHtml(ui.clubInviteMessage)}</p>` : `<p class="hint">Someone with an account is added at once. Anyone else becomes an admin when they sign up and confirm that email.</p>`}
+    ${renderRecentlyDeleted(club)}
   `, "Admins can score this club's matches, manage its players, presets and tournaments, and invite more admins.");
 }
 

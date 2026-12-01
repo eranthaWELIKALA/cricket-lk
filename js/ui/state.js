@@ -410,18 +410,48 @@ function keepMatchLogs(id, match){
 /* A match deleted in the cloud (its id in supabase/015's deleted_matches,
    fetched with the club) leaves this device too: its archive entry, its
    kept log, any upload of it still queued here (the server would skip it
-   anyway) and its place in a tournament's list. True if anything went. */
+   anyway) and its place in a tournament's list. True if anything went.
+   A club match's entry and log are kept in deletedMatchStash first, in case
+   an admin restores it from Recently deleted (supabase/026). */
 function forgetDeletedMatches(ids){
   const gone = (ids || []).filter(id => state.matchHistory[id]);
   const queued = outbox.filter(op => op.kind === "match" && op.args && (ids || []).includes(op.args.id));
   if (!gone.length && !queued.length) return false;
+  const store = matchLogStore();
+  gone.forEach(id => {
+    const entry = state.matchHistory[id];
+    if (entry.clubId) deletedMatchStash.put(id, { id, clubId: entry.clubId, at: Date.now(), entry, logs: store[id] || null });
+  });
   gone.forEach(id => { delete state.matchHistory[id]; });
   Object.values(state.tournaments).forEach(t => { t.matchIds = (t.matchIds || []).filter(id => !gone.includes(id)); });
-  const store = matchLogStore();
   gone.forEach(id => { delete store[id]; });
   DB.save(MATCH_LOGS_KEY, store);
   if (queued.length){ outbox = outbox.filter(op => !queued.includes(op)); saveOutbox(); }
   return true;
+}
+/* The other way: a club match this phone forgot that is in the cloud again
+   (`serverIds`: the club's matches as just loaded) was restored, so its
+   entry and kept log go back into the archive and it can be edited here as
+   before. Display and editing already prefer a differing cloud copy
+   (clubMatchesFor, takeNewerCloudCopy). Copies past DELETED_STASH_DAYS are
+   dropped. True if the archive changed. */
+async function recoverRestoredMatches(clubId, serverIds){
+  const kept = await deletedMatchStash.all();
+  if (!Array.isArray(kept) || !kept.length) return false;
+  const inCloud = new Set(serverIds), now = Date.now();
+  let changed = false;
+  kept.forEach(s => {
+    if (!s || !s.id) return;
+    if (!(now - s.at < DELETED_STASH_DAYS * 864e5)){ deletedMatchStash.del(s.id); return; }
+    if (s.clubId !== clubId || !inCloud.has(s.id)) return;
+    if (!state.matchHistory[s.id] && s.entry){
+      state.matchHistory[s.id] = s.entry;
+      if (s.logs){ const store = matchLogStore(); store[s.id] = s.logs; DB.save(MATCH_LOGS_KEY, store); }
+      changed = true;
+    }
+    deletedMatchStash.del(s.id);
+  });
+  return changed;
 }
 
 // An archived match with its logs put back (a copy), or null. An innings

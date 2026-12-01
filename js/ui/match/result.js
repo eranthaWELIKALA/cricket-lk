@@ -303,6 +303,7 @@ function renderMatchDetailModal(){
           return blocked ? `<p class="hint">${escapeHtml(blocked)}</p>`
             : `<button type="button" data-action="edit-archived-match" data-id="${escapeHtml(m.id)}" class="ghost edit-match-btn">✎ Edit match</button>`;
         })()}
+        ${deleteMatchButtonHtml(m, ui.matchDetail.view)}
         <div class="sheet-actions"><button type="button" data-action="close-match-detail" class="ghost">Close</button></div>
       </div>
     </div>`;

@@ -130,8 +130,6 @@ function renderClubTournamentDashboard(){
   // A club the user only plays for (supabase/020): everything to see, nothing to change.
   const canEdit = clubCanEdit(t.organizer_club_id);
   const actions = (played, withEnd) => !canEdit ? "" : ended ? ENDED_NOTE : tournamentActionsHtml(startBtn, played, withEnd);
-  // One made by mistake (supabase/024): a club admin can delete it while it has no matches.
-  const canDelete = canEdit && !matches.length && isClubAdmin(t.organizer_club_id);
   return `
     <div class="screen tournament">
       ${renderBackBar(escapeHtml(clubName) || "Home", "home")}
@@ -146,7 +144,7 @@ function renderClubTournamentDashboard(){
         ${matches.length ? renderStandingsTable(computeStandings(matches, p), p.useNRR) : `<p class="hint">No matches yet.</p>`}
         ${matches.length ? `<h3 class="section-label">Latest results</h3>${renderFixtureList([...matches].sort((a, b) => (b.completedAt || 0) - (a.completedAt || 0)).slice(0, 3))}` : ""}
         ${actions(matches.length, true)}
-        ${canDelete ? `<button type="button" data-action="delete-tournament" class="ghost danger-text delete-tournament-btn">Delete tournament</button>` : ""}` : ""}
+        ${canEdit ? deleteTournamentButtonHtml(t) : ""}` : ""}
       ${tab === "teams" ? renderTournamentTeams(t, canEdit) : ""}
       ${tab === "fixtures" ? `${actions(0, false)}<h3 class="section-label">Completed matches</h3>${renderFixtureList(matches, canEdit && !ended ? "No matches yet — start one above." : "No matches yet.")}` : ""}
       ${tab === "stats" ? (matches.length ? renderLeaderboards(aggregatePlayerStats(matches, clubPointsPreset(t.organizer_club_id), statsOpts()), { points: clubPointsPreset(t.organizer_club_id), where: "the club's Presets", matches, title: t.name, leader: "Tournament MVP" }) : `<p class="hint">Stats appear once a match is finished.</p>`) : ""}
@@ -613,22 +611,32 @@ function askReopenTournament(){
     onConfirm: () => setTournamentEnded(c, null)
   });
 }
-/* Delete a club tournament with no matches (deleteClubTournament,
-   supabase/024), then go to the club's Home. */
+/* Delete a club tournament with its teams and matches (deleteClubTournament,
+   supabase/026: into Recently deleted, see recently-deleted.js), then go to
+   the club's Home. */
 function askDeleteTournament(){
   const t = ui.clubTournament;
   if (!t) return;
-  const teams = (t.teams || []).length;
+  const teams = (t.teams || []).length, n = tournamentRowMatches(t.matches || []).length;
+  const teamsGo = teams ? (teams === 1 ? "its team goes" : `its ${teams} teams go`) : "";
+  // Made offline and never synced: nothing reached the cloud, so nothing to restore.
+  const unsynced = session && outbox.some(o => o.userId === session.user.id && o.kind === "tournament.create" && o.args && o.args.id === t.id);
   askConfirm({
     title: `Delete ${t.name}?`, icon: "🗑",
-    body: `<p>It has no matches${teams ? `. Its ${teams === 1 ? "team goes" : `${teams} teams go`} with it` : ""}. This can't be undone.</p>`,
+    body: (n
+      ? `<p>Its ${plural(n, "match", "matches")} come off the club's matches and everyone's stats, on every phone${teamsGo ? `, and ${teamsGo} too` : ""}.</p>`
+      : `<p>It has no matches${teamsGo ? `. ${teamsGo[0].toUpperCase() + teamsGo.slice(1)} with it` : ""}.</p>`)
+      + (unsynced ? `<p>It never reached the cloud, so it's removed from this phone and can't be restored.</p>` : restoreWhereHtml(n || teams)),
+    fields: deleteConfirmFields(),
     confirmLabel: "Delete tournament", busyLabel: "Deleting…",
-    onConfirm: () => deleteClubTournament(t).then(res => {
+    onConfirm: (_, v) => deleteClubTournament(t, v.reason).then(res => {
       if (res.error) return res;
       state.activeClubId = t.organizer_club_id;
       ui.clubTournament = null; ui.currentTournamentId = null; ui.tournamentTab = null;
       navReplaceNext = true;   // the deleted tournament's entry isn't returned to
       setView("home"); save();
+      // Home's lists, club Stats and Recently deleted follow the server.
+      if (!unsynced) reloadClubAfterDelete(t.organizer_club_id);
     })
   });
 }

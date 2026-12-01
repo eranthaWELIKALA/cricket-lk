@@ -260,15 +260,16 @@ function cacheFor(){
    Entries are { userId, savedAt, rows } by club id. Every call resolves (null
    when IndexedDB is missing, fails or hangs), so it can't block a club screen. */
 const CLUB_CACHE_RECENT = 30;
-const clubMatchStore = (() => {
+/* One IndexedDB database with one key-value object store. */
+function idbKeyStore(dbName, storeName){
   let opening = null;
   const settle = (p, ms) => Promise.race([p, new Promise(r => setTimeout(() => r(null), ms))]).catch(() => null);
   function open(){
     if (typeof indexedDB === "undefined" || !indexedDB) return Promise.resolve(null);
     if (!opening){
       opening = settle(new Promise(resolve => {
-        const req = indexedDB.open("cricket.lk.clubmatches", 1);
-        req.onupgradeneeded = () => req.result.createObjectStore("clubs");
+        const req = indexedDB.open(dbName, 1);
+        req.onupgradeneeded = () => req.result.createObjectStore(storeName);
         req.onsuccess = () => resolve(req.result);
         req.onerror = req.onblocked = () => resolve(null);
       }), 3000).then(db => { if (!db) opening = null; return db; });
@@ -277,18 +278,32 @@ const clubMatchStore = (() => {
   }
   function run(mode, fn){
     return settle(open().then(db => db && new Promise(resolve => {
-      const tx = db.transaction("clubs", mode);
-      const req = fn(tx.objectStore("clubs"));
+      const tx = db.transaction(storeName, mode);
+      const req = fn(tx.objectStore(storeName));
       tx.oncomplete = () => resolve(req.result === undefined ? null : req.result);
       tx.onerror = tx.onabort = () => resolve(null);
     })), 3000);
   }
   return {
-    get: clubId => run("readonly", s => s.get(clubId)),
-    put: (clubId, entry) => run("readwrite", s => s.put(entry, clubId)),
+    get: key => run("readonly", s => s.get(key)),
+    put: (key, value) => run("readwrite", s => s.put(value, key)),
+    del: key => run("readwrite", s => s.delete(key)),
+    all: () => run("readonly", s => s.getAll()),
     clear: () => run("readwrite", s => s.clear())
   };
-})();
+}
+const clubMatchStore = idbKeyStore("cricket.lk.clubmatches", "clubs");
+/* This phone's own copy of a club match deleted in the cloud (its archive
+   entry and kept ball-by-ball log), by match id: { id, clubId, at, entry,
+   logs }. A deleted match leaves the archive (forgetDeletedMatches); if an
+   admin restores it within the 7 days (supabase/026), it comes back from
+   here (recoverRestoredMatches) and can still be edited on this phone.
+   IndexedDB, not localStorage: a deleted tournament can be dozens of
+   matches. Not cleared on sign-out: these are the phone's own matches, like
+   state.matchHistory. Older than DELETED_STASH_DAYS, they're dropped. */
+const deletedMatchStash = idbKeyStore("cricket.lk.deletedmatches", "matches");
+const TRASH_DAYS = 7;
+const DELETED_STASH_DAYS = TRASH_DAYS + 1;
 function myOps(){
   const uid = session && session.user && session.user.id;
   return uid ? outbox.filter(o => o.userId === uid) : [];
@@ -772,8 +787,10 @@ async function fetchClubDetail(clubId){
     saveCloudCache();
     clubMatchStore.put(clubId, { userId: cache.userId, savedAt, rows: server.matches });
   }
-  // Matches deleted in the cloud leave this device's archive too (supabase/015).
+  // Matches deleted in the cloud leave this device's archive too (supabase/015),
+  // and come back to it if an admin restores them (supabase/026).
   if (server && forgetDeletedMatches(server.deletedMatchIds)) save();
+  if (server && await recoverRestoredMatches(clubId, server.matches.map(r => r.id))) save();
   let base = server || (cache && cache.clubs[clubId]) || { id: clubId, name: (ui.myClubs || []).find(c => c.id === clubId)?.name || "", members: [], roster: [], matches: [], tournaments: [], invites: [], presets: { match: [], tournament: [] } };
   if (!server && cache) base = Object.assign({}, base, { matches: await offlineClubMatches(clubId, cache, base) });
   ui.club = Object.assign(overlayClubData(base, myOps()), { fromCache: !server });
@@ -806,7 +823,7 @@ async function fetchClubMatchRows(clubId){
   return { data: all, error: null };
 }
 async function fetchClubDetailFromServer(clubId){
-  const [clubRes, members, rosterRes, matchesRes, tournamentsRes, presetsRes, invitesRes, deletedRes] = await Promise.all([
+  const [clubRes, members, rosterRes, matchesRes, tournamentsRes, presetsRes, invitesRes, deletedRes, trashRes] = await Promise.all([
     supabaseClient.from("clubs").select("id, name").eq("id", clubId).single(),
     fetchClubMembers(clubId),
     fetchRosterRows(clubId),
@@ -816,7 +833,9 @@ async function fetchClubDetailFromServer(clubId){
     // Pending admin invites (supabase/014); an error just means it isn't run yet.
     supabaseClient.from("club_invites").select("id, email, created_at").eq("club_id", clubId).order("created_at"),
     // Ids of this club's matches deleted in the cloud (supabase/015); an error just means it isn't run yet.
-    supabaseClient.from("deleted_matches").select("id").eq("club_id", clubId)
+    supabaseClient.from("deleted_matches").select("id").eq("club_id", clubId),
+    // Recently deleted (supabase/026): admins only; anyone else gets no rows.
+    fetchClubTrashRows(clubId)
   ]);
   if ([clubRes, rosterRes, matchesRes].some(r => isNetworkError(r.error, isOnline()))) return null;
   const presetRows = presetsRes.data || [];
@@ -829,6 +848,8 @@ async function fetchClubDetailFromServer(clubId){
     tournaments: tournamentsRes.data || [],
     invites: invitesRes.error ? [] : (invitesRes.data || []),
     deletedMatchIds: deletedRes.error ? [] : (deletedRes.data || []).map(r => r.id),
+    trash: trashRes.error ? [] : trashRes.data,
+    trash_unavailable: !!cloudSqlMissing(trashRes.error, ""),
     // This club's own presets (club_presets), same shape as the guest ones
     // plus the row id -- never mixed with state.matchPresets/tournamentPresets.
     presets: {
@@ -855,17 +876,87 @@ async function updateClubTournament(t, { preset }){
   return res.error ? { error: res.error } : { ok: true, queued: !!res.queued };
 }
 
-/* Deleting a club tournament that has no matches (supabase/024: a club
-   admin's, checked again by the server, which also refuses one with a match
-   in the cloud). Why it can't go yet, or null: a match in it here (the
-   tournament's matches fold in this device's archive), one still waiting to
-   sync, or one being scored on this phone. */
-function tournamentDeleteBlock(t, ops, liveMatch){
-  const n = (t.matches || []).length;
-  if (n) return `It has ${n} match${n === 1 ? "" : "es"}. Only a tournament with no matches can be deleted.`;
-  if ((ops || []).some(o => o.kind === "match" && o.args && o.args.tournamentId === t.id)) return "A match in it is still waiting to sync.";
-  if (liveMatch && liveMatch.tournamentId === t.id && liveMatch.status !== "complete") return "A match in it is being scored on this phone. Finish or cancel it first.";
+/* --- Deleting a club match or tournament: Recently deleted (supabase/026).
+   A club admin's delete moves it into the club's Recently deleted (the
+   Admins screen), where any admin of the club can restore it for TRASH_DAYS;
+   then the server purges it. The server checks the role again. Online-only:
+   the server moves the rows there and then. A delete leaves this phone's
+   archive too (forgetDeletedMatches keeps a copy for a restore).
+
+   Why one can't be deleted yet, or null. A match: this phone still has an
+   upload of it waiting (the cloud doesn't have that version yet), or it's
+   open here (on Result, being edited from history, its super over being
+   played). */
+function matchDeleteBlock(m, ops, current){
+  if (!m || !m.id || !m.clubId) return "Only a club match can be deleted.";
+  if ((ops || []).some(o => o.kind === "match" && o.args && o.args.id === m.id)) return "It's still waiting to sync from this phone. Once it has, it can be deleted.";
+  if (current && (current.archivedId === m.id || current.reopenedFrom === m.id || (current.superOverOf && current.superOverOf.id === m.id))) return "It's open on this phone. Leave it first.";
   return null;
+}
+/* A tournament (its matches go with it): one of them still waiting to sync
+   from this phone, or open here. */
+function tournamentDeleteBlock(t, ops, liveMatch){
+  if ((ops || []).some(o => o.kind === "match" && o.args && o.args.tournamentId === t.id)) return "A match in it is still waiting to sync from this phone. Once it has, it can be deleted.";
+  if (liveMatch && liveMatch.tournamentId === t.id) return liveMatch.status !== "complete"
+    ? "A match in it is being scored on this phone. Finish or cancel it first." : "A match in it is open on this phone. Leave it first.";
+  return null;
+}
+/* After a delete: the matches leave this phone's archive and the read
+   cache, and whatever is loaded, so no list shows them while the club
+   reloads. */
+function dropDeletedMatchesHere(clubId, ids){
+  if (!ids.length) return;
+  if (forgetDeletedMatches(ids)) save();
+  const gone = new Set(ids), keep = rows => (rows || []).filter(r => !gone.has(r.id));
+  const cache = cacheFor();
+  if (cache){
+    const c = cache.clubs[clubId];
+    if (c){ c.matches = keep(c.matches); c.deletedMatchIds = [...new Set((c.deletedMatchIds || []).concat(ids))]; }
+    Object.values(cache.tournaments).forEach(t => { if (t && t.matches) t.matches = keep(t.matches); });
+    saveCloudCache();
+  }
+  if (ui.club && ui.club.id === clubId) ui.club.matches = keep(ui.club.matches);
+  if (ui.clubTournament && ui.clubTournament.matches) ui.clubTournament.matches = keep(ui.clubTournament.matches);
+}
+async function deleteClubMatch(m, reason){
+  if (!supabaseClient || !session) return { error: "Sign in to delete it." };
+  const block = matchDeleteBlock(m, myOps(), state.match);
+  if (block) return { error: block };
+  const offline = needsInternet(); if (offline) return offline;
+  const { data, error } = await supabaseClient.rpc("delete_club_match", { _match_id: m.id, _reason: reason || null });
+  if (error) return { error: cloudSqlMissing(error, "supabase/026_recently_deleted.sql") || error.message };
+  if (!data || data.status !== "deleted") return { error: "This match isn't in the cloud, so there's nothing to delete there." };
+  dropDeletedMatchesHere(m.clubId, [m.id]);
+  return { ok: true };
+}
+/* What an admin sees in Recently deleted (newest first). Anyone else gets no
+   rows; before 026 the RPC is missing (trash_unavailable). */
+async function fetchClubTrashRows(clubId){
+  try {
+    const { data, error } = await supabaseClient.rpc("club_trash_list", { _club_id: clubId });
+    if (error) return { data: [], error };
+    return { error: null, data: (data || []).map(r => ({
+      id: r.id, kind: r.kind, itemId: r.item_id, summary: r.summary || {}, reason: r.reason || "",
+      deletedByName: r.deleted_by_name || "", deletedAt: r.deleted_at, purgeAfter: r.purge_after })) };
+  } catch (err){ return { data: [], error: err }; }
+}
+/* Puts an item back (supabase/026). The caller reloads the club, which also
+   brings this phone's own copies of its matches back (recoverRestoredMatches). */
+async function restoreClubTrash(clubId, item){
+  if (!supabaseClient || !session) return { error: "Sign in to restore it." };
+  const offline = needsInternet(); if (offline) return offline;
+  const { data, error } = await supabaseClient.rpc("restore_club_trash", { _trash_id: item.id });
+  if (error) return { error: cloudSqlMissing(error, "supabase/026_recently_deleted.sql") || error.message };
+  if (!data || data.status !== "restored") return { error: "It's no longer in Recently deleted: another admin restored it, or its 7 days are up." };
+  const back = new Set(data.matchIds || []);
+  const cache = cacheFor(), c = cache && cache.clubs[clubId];
+  if (c){
+    c.trash = (c.trash || []).filter(x => x.id !== item.id);
+    c.deletedMatchIds = (c.deletedMatchIds || []).filter(id => !back.has(id));
+    saveCloudCache();
+  }
+  if (ui.club && ui.club.id === clubId) ui.club.trash = (ui.club.trash || []).filter(x => x.id !== item.id);
+  return { ok: true };
 }
 /* `queue` without this user's ops for tournament `id` (its create, settings
    and teams), failed ones too: they'd only fail against a deleted tournament. */
@@ -874,23 +965,29 @@ function dropTournamentOps(queue, id, userId){
     ((o.kind === "tournament.create" || o.kind === "tournament.update") && o.args.id === id)
     || ((o.kind === "team.save" || o.kind === "team.delete") && o.args.tournamentId === id))));
 }
-/* Online-only like an invite (the server checks there and then that no match
-   is in it), except for a tournament made offline and never synced: dropping
-   its queued ops is the whole delete. Then it leaves the read cache and the
-   loaded club, so Home's list doesn't show it while the club reloads. */
-async function deleteClubTournament(t){
+/* Online-only (the server moves it, its teams and its matches into Recently
+   deleted there and then), except for a tournament made offline and never
+   synced: dropping its queued ops is the whole delete, and there's nothing
+   to restore. Then it and its matches leave the read cache, the loaded club
+   and this phone's archive, so Home's list doesn't show it while the club
+   reloads. */
+async function deleteClubTournament(t, reason){
   if (!supabaseClient || !session) return { error: "Sign in to delete it." };
   const block = tournamentDeleteBlock(t, myOps(), state.match);
   if (block) return { error: block };
-  const uid = session.user.id;
+  const uid = session.user.id, clubId = t.organizer_club_id;
   const unsynced = outbox.some(o => o.userId === uid && o.kind === "tournament.create" && o.args && o.args.id === t.id);
+  let matchIds = [];
   if (!unsynced){
     const offline = needsInternet(); if (offline) return offline;
-    const { error } = await supabaseClient.rpc("delete_club_tournament", { _tournament_id: t.id });
-    if (error) return { error: cloudSqlMissing(error, "supabase/024_delete_empty_tournament.sql") || error.message };
+    const { data, error } = await supabaseClient.rpc("delete_club_tournament", { _tournament_id: t.id, _reason: reason || null });
+    if (error) return { error: cloudSqlMissing(error, "supabase/026_recently_deleted.sql") || error.message };
+    // 'not_found': already gone (a retry, or another admin): tidy up here all the same.
+    if (data && Array.isArray(data.matchIds)) matchIds = data.matchIds;
   }
   outbox = dropTournamentOps(outbox, t.id, uid); saveOutbox();
-  const cache = cacheFor(), clubId = t.organizer_club_id;
+  dropDeletedMatchesHere(clubId, matchIds);
+  const cache = cacheFor();
   if (cache){
     delete cache.tournaments[t.id];
     const c = cache.clubs[clubId];

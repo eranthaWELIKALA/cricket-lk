@@ -33,6 +33,7 @@ of `index.html`:
 | `js/ui/router.js` | page navigation (routes, history, back interception, unsaved-input checks) |
 | `js/ui/menus.js` | sync pill/sheet, side menu |
 | `js/ui/screens/*.js` | `home-account`, `clubs` (+ profiles, player modals), `club-tournaments` (+ team builder, the public link page), `premier`, `guest` (teams/players/presets/tournaments), `stats` |
+| `js/ui/screens/recently-deleted.js` | deleting a club match / tournament (typed confirmation) and the Admins screen's Recently deleted + restore (see "Deleting club matches & tournaments") |
 | `js/ui/screens/records.js`, `player-history.js`, `backup.js` | the Records tab + honours board (`statsMemo`); a player's history, compare, year in review, live records/milestones; CSV and the guest backup |
 | `js/ui/match/*.js` | `setup`, `sheets` (opening/batsman/bowler/match options/wicket), `catch-up` (catch up the score), `edit-ball` (edit/add/remove a ball, set the final score by hand), `name-later` (name an unnamed batter/bowler, replace a wrongly picked one), `live`, `result` (+ scorecards, share/export), `charts` (the scorecard's Charts tab, small line charts), `super-over` (start one off a tie, keep its result in the tied match) |
 | `js/ui/render.js` | `render()` |
@@ -1273,13 +1274,20 @@ underneath stays in the DOM (typed input included) while it asks. Options: `titl
 HTML — escape names), `confirmLabel`/`cancelLabel`/`busyLabel`, `icon`,
 `tone` (`"danger"` default, `"primary"`), optional `choices` (a required pick
 before confirm is enabled — forfeit's team; `confirmLabel` may then be a
-function of the pick, null before one), `onConfirm(choice)` (return
-nothing to close, `{ error }` to stay open with a message, or a Promise of
-either — the sheet shows `busyLabel` meanwhile) and `onCancel`. Esc cancels.
+function of the pick, null before one), optional `fields` (text boxes under
+the body, `[{ name, label, placeholder, maxLength, mustBe }]`: a `mustBe`
+field — "delete" — keeps confirm disabled until it's typed, any case;
+`confirmReady(c)` is the one check; values live in `ui.confirm.values`, set by
+the delegated `input` listener without a re-render, and render() keeps the
+typed box's focus and caret; Enter in one confirms), `onConfirm(choice,
+values)` (return nothing to close, `{ error }` to stay open with a message, or
+a Promise of either — the sheet shows `busyLabel` meanwhile) and `onCancel`.
+Esc cancels.
 It currently covers: end innings, toss restart, forfeit, cancel match,
 remove club player, delete tournament team, discard unsaved team edits,
 move a player between tournament teams, new club player vs guest in the team builder,
-end/reopen a tournament, delete an empty club tournament,
+end/reopen a tournament, delete a club match or tournament (typed "delete" +
+an optional reason) and restore one from Recently deleted,
 delete guest team/player, delete match/tournament/points/club presets, change or
 remove an earlier ball, add a ball, set the final score by hand, change the forfeit, reopen an
 innings, replace a wrongly picked player. **Don't add
@@ -2287,8 +2295,9 @@ is next online. Three pieces, all in the CLOUD section:
   `SIGNED_OUT`.
 - **Online-only on purpose** (`needsInternet()`): sign in/up, inviting an
   admin, platform player search, profile contact/NIC and detail edits,
-  claims/merges, Premier and player profiles, deleting a club tournament
-  (one made offline and never synced excepted), and the admin portal. The
+  claims/merges, Premier and player profiles, deleting a club match or
+  tournament (one made offline and never synced excepted) and restoring one,
+  and the admin portal. The
   server has to look something up or check a rule there and then.
   `friendlyError()` (via `showFormError`) turns a raw "Failed to fetch" into
   an offline message.
@@ -2603,36 +2612,64 @@ a fresh server list to `forgetDeletedMatches` (state.js), which drops those
 matches from the archive, the match log store, a guest tournament's
 `matchIds` and the outbox. Only explicit tombstones remove anything: a club
 match this device scored while signed out, which never reached the cloud, is
-left alone. A tournament *with* matches is never deleted by the app or the
-admin portal; that's SQL (copy the row and its `tournament_teams` into
-`admin_audit_log` first, like `admin_delete_match` does for a match). An
-empty one is, below.
+left alone. Club admins delete matches and tournaments through Recently
+deleted (026, below), which goes through these same tombstones.
 
-## Deleting an empty club tournament (`supabase/024_delete_empty_tournament.sql`)
+## Deleting club matches & tournaments: Recently deleted (`supabase/026_recently_deleted.sql`)
 
-A tournament made by mistake (a double tap once left two "Tue Nov 10 2026",
-one empty) can be deleted by a club admin: the dashboard's **Overview** shows
-**Delete tournament** (`delete-tournament` → `askDeleteTournament`,
-club-tournaments.js; shared confirmation sheet, which says its teams go too)
-while it has no matches, to `isClubAdmin` + `clubCanEdit` only (and it's in
-`CLUB_TOURNAMENT_WRITE_ACTIONS`). `deleteClubTournament` (cloud.js) first
-checks `tournamentDeleteBlock(t, ops, state.match)` (pure, tested: a match in
-it here — the tournament's matches fold in this device's archive — one still
-queued, or one being scored on this phone), then calls
-`delete_club_tournament(_tournament_id)` (024, SECURITY DEFINER): only an
-owner/admin of the organizing club, only with no match in the cloud for it,
-its `tournament_teams` cascade, the row and teams kept in `admin_audit_log`
-(`tournament_delete`); returns `'deleted'` or `'not_found'` (a retry). It's
-**online-only** (the server checks for matches there and then), not an outbox
-op, except for a tournament whose `tournament.create` is still in this
-device's outbox: dropping its queued ops is the whole delete. Either way
-`dropTournamentOps` (pure, tested) removes this user's queued create /
-update / team ops for it, and it leaves the read cache and `ui.club`, then
-the club's Home is shown (`navReplaceNext`). Another device that still opens
-it falls back to the club's Home, and its public link shows "not found". A
-match scored offline for it on another phone and uploaded after the delete
-keeps its `tournament_id` and stays a club match (it isn't refused, so
-nothing is lost). Before 024 is run the sheet stays open and says to run it.
+A club admin can delete a club **match** (its scorecard sheet, `renderMatchDetailModal`
+→ `deleteMatchButtonHtml`) or a club **tournament** with its teams and every
+match in it (the dashboard's Overview, `deleteTournamentButtonHtml`; 024 only
+allowed an empty one, and 026 redefines its function). Neither is erased: it
+waits in the club's **Recently deleted** (Admins screen, `renderRecentlyDeleted`)
+for `TRASH_DAYS` (7), where any admin of the club can **Restore** it; then the
+server purges it for good. UI in `js/ui/screens/recently-deleted.js`; cloud
+calls in cloud.js.
+- **Who:** `isClubAdmin` + `clubCanEdit` (not a player who only plays for the
+  club, 020), from the club's own screens — never a tournament's public page,
+  a profile or Premier (`canDeleteClubMatch`). Both actions are in the club
+  write sets. The server checks the role again (`_club_admin`).
+- **Asking:** the shared confirmation with `fields`: what goes ("comes off the
+  club's matches … and everyone's stats, on every phone"), where to restore it
+  and for how long, an optional reason (≤ 200, shown to the other admins), and
+  **"delete" typed** before the button works. Restore asks too (no word).
+- **Not yet** (`matchDeleteBlock` / `tournamentDeleteBlock`, pure, tested; the
+  button is disabled with the reason under it): this phone still has an upload
+  of it (or of a match in it) queued — the cloud doesn't have that version —
+  or it's open here (on Result, edited from history, its super over, a match of
+  the tournament being scored). Online-only (`needsInternet`), except a
+  tournament never synced: dropping its queued ops is the whole delete (and
+  there's nothing to restore, which its sheet says).
+- **Server (026):** `club_trash` (RLS on, no policies: only the functions touch
+  it; `payload` = the rows to put back, `summary` = what the list shows,
+  `purge_after` = now + 7 days; cascades with its club). `delete_club_match(id,
+  reason)` / `delete_club_tournament(id, reason)` move the rows there and delete
+  them, so 015 tombstones the matches; both return `{ status, trashId,
+  matchIds }` and a retry says `deleted` again. `club_trash_list(club)` (admins
+  only; others get no rows) and `restore_club_trash(id)` (tombstones removed,
+  rows put back; a match whose tournament is also in the bin must wait for it;
+  a creator account deleted since → the restorer). `_purge_club_trash()` runs at
+  the start of each of those (and by pg_cron if scheduled; see the file's
+  header). 015's `matches_block_deleted` is redefined: an upload of a match in
+  the bin (an edit synced late) **replaces the copy kept there**, and a new
+  match for a tournament in the bin **joins that item** (tombstoned, restored
+  with it) — both only for a club member uploading as themselves, since a
+  skipped insert never reaches RLS. Audit log: `match_trash`,
+  `tournament_trash`, `trash_restored`, `trash_purged` with ids, counts and the
+  reason, never the rows (after 7 days the data is gone, apart from the weekly
+  backups). Verified in PGlite on 001–025 (67 checks: who may delete/list/
+  restore, late uploads, a non-member's upload, restore order, a deleted
+  creator, purge, grants).
+- **This phone:** a delete calls `dropDeletedMatchesHere` (archive via
+  `forgetDeletedMatches`, read cache, `ui.club`, an open tournament), then the
+  club reloads. `forgetDeletedMatches` keeps a club match's entry + kept log in
+  IndexedDB (`deletedMatchStash`, its own database, not cleared on sign-out,
+  dropped after `DELETED_STASH_DAYS`), and `fetchClubDetail` →
+  `recoverRestoredMatches` puts it back when the match is in the cloud again,
+  so a restored match is still editable on the phone that scored it.
+- `fetchClubDetailFromServer` loads the list (`fetchClubTrashRows` →
+  `club.trash`; `trash_unavailable` before 026, when Admins says to run it).
+- The admin portal's Delete (011) is unchanged: immediate, platform admins.
 
 ## Renaming a player (`supabase/013_rename_player.sql`)
 

@@ -1,5 +1,5 @@
 /* Cricket.lk service worker: offline cache only, no notifications (yet). */
-const CACHE = "cricket-lk-v19";
+const CACHE = "cricket-lk-v20";
 // The app's own code: index.html's stylesheet and <script src> files, in the
 // same order. test.js checks this list against index.html, so a file added
 // there and not here fails the tests instead of breaking offline use.
@@ -19,6 +19,7 @@ const APP_CODE = [
   "./js/ui/screens/home-account.js",
   "./js/ui/screens/clubs.js",
   "./js/ui/screens/club-tournaments.js",
+  "./js/ui/screens/recently-deleted.js",
   "./js/ui/screens/premier.js",
   "./js/ui/match/setup.js",
   "./js/ui/match/sheets.js",
