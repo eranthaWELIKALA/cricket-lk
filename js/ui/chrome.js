@@ -122,11 +122,13 @@ function loadingHtml(text){
      which team) -- the confirm button stays disabled until one is picked;
      confirmLabel may then be a function of the choice (null before a pick)
    - fields: optional [{ name, label (trusted HTML), placeholder, maxLength,
-     mustBe }] text boxes under the body. A field with mustBe (deleting a club
-     match or tournament: "delete") keeps confirm disabled until it's typed
-     (any case, spaces trimmed); the others are free text (a reason). Typed
-     values live in ui.confirm.values (the delegated input listener, no
-     re-render), so a background render keeps them.
+     mustBe, required }] text boxes under the body. A field with mustBe
+     (deleting a club match: "delete"; a tournament with matches: its name)
+     keeps confirm disabled until it's typed (any case, spaces trimmed and
+     runs of spaces as one); a required one until it isn't blank (a reason);
+     the others are free text. Typed values live in ui.confirm.values (the
+     delegated input listener, no re-render), so a background render keeps
+     them.
    - onConfirm(choice, values): return nothing to close, { error } to stay
      open with that message, or a Promise of either (the sheet shows busyLabel)
    - onCancel(): optional
@@ -137,11 +139,12 @@ function askConfirm(opts){
     { choice: opts.choice != null ? String(opts.choice) : null, values: {}, busy: false, error: null });
   render();
 }
-/* Can the confirmation go ahead: a choice picked (when there are choices)
-   and every mustBe field typed. */
+/* Can the confirmation go ahead: a choice picked (when there are choices),
+   every mustBe field typed and every required one filled in. */
 function confirmReady(c){
   if (c.choices && c.choices.length && c.choice == null) return false;
-  return (c.fields || []).every(f => !f.mustBe || String(c.values[f.name] || "").trim().toLowerCase() === f.mustBe.toLowerCase());
+  const norm = v => String(v || "").trim().replace(/\s+/g, " ").toLowerCase();
+  return (c.fields || []).every(f => (!f.mustBe || norm(c.values[f.name]) === norm(f.mustBe)) && (!f.required || norm(c.values[f.name])));
 }
 function renderConfirmModal(){
   const c = ui.confirm;

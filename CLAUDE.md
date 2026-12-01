@@ -1275,8 +1275,10 @@ HTML — escape names), `confirmLabel`/`cancelLabel`/`busyLabel`, `icon`,
 `tone` (`"danger"` default, `"primary"`), optional `choices` (a required pick
 before confirm is enabled — forfeit's team; `confirmLabel` may then be a
 function of the pick, null before one), optional `fields` (text boxes under
-the body, `[{ name, label, placeholder, maxLength, mustBe }]`: a `mustBe`
-field — "delete" — keeps confirm disabled until it's typed, any case;
+the body, `[{ name, label, placeholder, maxLength, mustBe, required }]`: a
+`mustBe` field — "delete", or a tournament's name — keeps confirm disabled
+until it's typed (any case, extra spaces ignored), a `required` one until
+it isn't blank;
 `confirmReady(c)` is the one check; values live in `ui.confirm.values`, set by
 the delegated `input` listener without a re-render, and render() keeps the
 typed box's focus and caret; Enter in one confirms), `onConfirm(choice,
@@ -2633,6 +2635,15 @@ calls in cloud.js.
   club's matches … and everyone's stats, on every phone"), where to restore it
   and for how long, an optional reason (≤ 200, shown to the other admins), and
   **"delete" typed** before the button works. Restore asks too (no word).
+- **A tournament with matches is guarded harder** (`supabase/027_guard_tournament_delete.sql`,
+  on request): the sheet lists its matches (`tournamentMatchListHtml`), wants
+  **its name typed** and a **required** reason (`tournamentDeleteFields`), and
+  sends `_expected_matches` = the matches it showed (`tournamentCloudMatches`:
+  the cloud's, not one only on this phone). The server refuses a missing count
+  ("Reload the app" — an older app), a different count (a match synced from
+  another phone since: "Open it again and check"), or no reason. An empty
+  tournament needs none of it and sends no count, so it works on 026 alone.
+  Don't run 026 again after 027 (it would put the unguarded version back).
 - **Not yet** (`matchDeleteBlock` / `tournamentDeleteBlock`, pure, tested; the
   button is disabled with the reason under it): this phone still has an upload
   of it (or of a match in it) queued — the cloud doesn't have that version —

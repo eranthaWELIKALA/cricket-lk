@@ -35,7 +35,9 @@
 -- (tournament_teams) and 015 (deleted_matches). Replaces 024's function (its
 -- return type changes, so it is dropped and created again; an app not yet
 -- updated still calls it the old way and gets the new behaviour).
--- Run once in the Supabase SQL editor, after a backup; safe to run again.
+-- Run once in the Supabase SQL editor, after a backup; safe to run again --
+-- but not after 027, which guards delete_club_tournament (running this again
+-- would put the unguarded version back beside it).
 --
 -- Optional, if the project has pg_cron (Database -> Extensions): purge every
 -- night even when nobody opens a club.

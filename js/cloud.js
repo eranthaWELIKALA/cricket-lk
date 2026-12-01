@@ -970,18 +970,25 @@ function dropTournamentOps(queue, id, userId){
    synced: dropping its queued ops is the whole delete, and there's nothing
    to restore. Then it and its matches leave the read cache, the loaded club
    and this phone's archive, so Home's list doesn't show it while the club
-   reloads. */
-async function deleteClubTournament(t, reason){
+   reloads. With matches, it's guarded (supabase/027): `expectedMatches` is
+   how many the admin was shown (the server refuses if the cloud has another
+   count, e.g. a match synced from another phone since), and a reason is
+   required. An empty one sends no count, so it works on 026 alone. */
+async function deleteClubTournament(t, reason, expectedMatches){
   if (!supabaseClient || !session) return { error: "Sign in to delete it." };
   const block = tournamentDeleteBlock(t, myOps(), state.match);
   if (block) return { error: block };
+  const guarded = expectedMatches > 0;
+  if (guarded && !String(reason || "").trim()) return { error: "Give a reason to delete a tournament that has matches." };
   const uid = session.user.id, clubId = t.organizer_club_id;
   const unsynced = outbox.some(o => o.userId === uid && o.kind === "tournament.create" && o.args && o.args.id === t.id);
   let matchIds = [];
   if (!unsynced){
     const offline = needsInternet(); if (offline) return offline;
-    const { data, error } = await supabaseClient.rpc("delete_club_tournament", { _tournament_id: t.id, _reason: reason || null });
-    if (error) return { error: cloudSqlMissing(error, "supabase/026_recently_deleted.sql") || error.message };
+    const args = { _tournament_id: t.id, _reason: reason || null };
+    if (guarded) args._expected_matches = expectedMatches;
+    const { data, error } = await supabaseClient.rpc("delete_club_tournament", args);
+    if (error) return { error: cloudSqlMissing(error, guarded ? "supabase/027_guard_tournament_delete.sql" : "supabase/026_recently_deleted.sql") || error.message };
     // 'not_found': already gone (a retry, or another admin): tidy up here all the same.
     if (data && Array.isArray(data.matchIds)) matchIds = data.matchIds;
   }

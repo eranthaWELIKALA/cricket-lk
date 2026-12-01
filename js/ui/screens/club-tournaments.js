@@ -617,19 +617,20 @@ function askReopenTournament(){
 function askDeleteTournament(){
   const t = ui.clubTournament;
   if (!t) return;
-  const teams = (t.teams || []).length, n = tournamentRowMatches(t.matches || []).length;
+  // Only its matches in the cloud: the server checks the count (supabase/027).
+  const rows = tournamentCloudMatches(t), n = rows.length, teams = (t.teams || []).length;
   const teamsGo = teams ? (teams === 1 ? "its team goes" : `its ${teams} teams go`) : "";
   // Made offline and never synced: nothing reached the cloud, so nothing to restore.
   const unsynced = session && outbox.some(o => o.userId === session.user.id && o.kind === "tournament.create" && o.args && o.args.id === t.id);
   askConfirm({
     title: `Delete ${t.name}?`, icon: "🗑",
     body: (n
-      ? `<p>Its ${plural(n, "match", "matches")} come off the club's matches and everyone's stats, on every phone${teamsGo ? `, and ${teamsGo} too` : ""}.</p>`
+      ? `<p>Its ${plural(n, "match", "matches")} come off the club's matches, the standings and everyone's stats, on every phone${teamsGo ? `, and ${teamsGo} too` : ""}:</p>${tournamentMatchListHtml(rows)}`
       : `<p>It has no matches${teamsGo ? `. ${teamsGo[0].toUpperCase() + teamsGo.slice(1)} with it` : ""}.</p>`)
       + (unsynced ? `<p>It never reached the cloud, so it's removed from this phone and can't be restored.</p>` : restoreWhereHtml(n || teams)),
-    fields: deleteConfirmFields(),
+    fields: tournamentDeleteFields(t, n),
     confirmLabel: "Delete tournament", busyLabel: "Deleting…",
-    onConfirm: (_, v) => deleteClubTournament(t, v.reason).then(res => {
+    onConfirm: (_, v) => deleteClubTournament(t, v.reason, n).then(res => {
       if (res.error) return res;
       state.activeClubId = t.organizer_club_id;
       ui.clubTournament = null; ui.currentTournamentId = null; ui.tournamentTab = null;

@@ -455,6 +455,8 @@ button.primary.danger-confirm.is-loading::after{ border-color:rgba(0,0,0,.2); bo
 .confirm-field{display:block;margin-top:12px;font-size:.84rem;font-weight:700;color:var(--text);}
 .confirm-field .muted{font-weight:600;color:var(--muted);}
 .confirm-field input{font-size:16px;} /* 16px: iOS doesn't zoom in on focus */
+.confirm-list{margin:6px 0 10px;padding-left:18px;font-size:.84rem;}
+.confirm-list li{margin:3px 0;overflow-wrap:anywhere;}
 
 /* Recently deleted (Admins screen, supabase/026) */
 .trash-row{ align-items:flex-start; gap:12px; }

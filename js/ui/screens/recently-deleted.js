@@ -16,6 +16,27 @@ function deleteConfirmFields(){
     { name: "confirm", label: `Type <b>delete</b> to confirm`, placeholder: "delete", mustBe: "delete" }
   ];
 }
+/* A tournament with matches is guarded harder (supabase/027): a reason is
+   required, and its name has to be typed, not just "delete". */
+function tournamentDeleteFields(t, n){
+  if (!n) return deleteConfirmFields();
+  return [
+    { name: "reason", label: `Why? <span class="muted">(required, the other admins see it)</span>`, placeholder: "e.g. a practice day, not a real cup", maxLength: 200, required: true },
+    { name: "confirm", label: `Type the tournament's name, <b>${escapeHtml(t.name)}</b>, to confirm`, placeholder: t.name, mustBe: t.name }
+  ];
+}
+/* The tournament's matches that are in the cloud (not one only on this
+   phone): what the server counts and takes, so what the sheet lists. */
+function tournamentCloudMatches(t){
+  return (t.matches || []).filter(r => !r.local && r.data);
+}
+function tournamentMatchListHtml(rows){
+  const MAX = 6, list = rows.slice(0, MAX).map(r => {
+    const d = r.data, when = shortDate(d.completedAt || r.played_at);
+    return `<li><b>${escapeHtml(d.teamA)} v ${escapeHtml(d.teamB)}</b>${d.result ? ` · ${escapeHtml(d.result)}` : ""}${when ? ` · ${escapeHtml(when)}` : ""}</li>`;
+  });
+  return `<ul class="confirm-list">${list.join("")}${rows.length > MAX ? `<li>and ${plural(rows.length - MAX, "more", "more")}</li>` : ""}</ul>`;
+}
 function restoreWhereHtml(all){
   return `<p>Any admin can restore ${all ? "all of it" : "it"} from <b>Admins → Recently deleted</b> for ${TRASH_DAYS} days. After that it's gone for good.</p>`;
 }
