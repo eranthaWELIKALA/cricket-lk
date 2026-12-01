@@ -451,6 +451,20 @@ button.primary.danger-confirm.is-loading::after{ border-color:rgba(0,0,0,.2); bo
 .confirm-actions{display:flex;gap:10px;margin-top:14px;}
 .confirm-actions .ghost{width:120px;flex-shrink:0;}
 .confirm-actions .primary{margin-top:0;flex-grow:1;}
+/* askConfirm's typed boxes: a reason, "type delete to confirm" */
+.confirm-field{display:block;margin-top:12px;font-size:.84rem;font-weight:700;color:var(--text);}
+.confirm-field .muted{font-weight:600;color:var(--muted);}
+.confirm-field input{font-size:16px;} /* 16px: iOS doesn't zoom in on focus */
+
+/* Recently deleted (Admins screen, supabase/026) */
+.trash-row{ align-items:flex-start; gap:12px; }
+.trash-text{ display:flex; flex-direction:column; gap:2px; min-width:0; }
+.trash-title{ font-weight:800; overflow-wrap:anywhere; }
+.trash-reason{ font-size:.8rem; font-style:italic; color:var(--text); overflow-wrap:anywhere; }
+.trash-left{ font-size:.74rem; font-weight:800; color:var(--muted); margin-top:2px; }
+.trash-left.soon{ color:var(--wicket); }
+.trash-row button{ flex-shrink:0; }
+.delete-match-btn{ width:100%; margin-bottom:8px; font-weight:800; }
 
 /* Team builder as a sheet */
 .team-modal{border-color:var(--team-c, var(--line-strong));}

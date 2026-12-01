@@ -1,5 +1,10 @@
 -- 024: a club admin can delete a club tournament that has no matches.
 --
+-- SUPERSEDED by 026_recently_deleted.sql, which redefines this function (a
+-- tournament with matches too, into Recently deleted for 7 days). Don't run
+-- this file again after 026: it would add a second delete_club_tournament
+-- beside 026's and make a one-argument call ambiguous.
+--
 -- A tournament made by mistake (a double tap left two "Tue Nov 10 2026",
 -- one of them empty) used to need SQL to remove. Now the tournament
 -- dashboard's Overview offers "Delete tournament" to the club's admins while

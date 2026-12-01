@@ -121,19 +121,30 @@ function loadingHtml(text){
    - choices: optional [{ value, label, sub }] to pick one of first (forfeit:
      which team) -- the confirm button stays disabled until one is picked;
      confirmLabel may then be a function of the choice (null before a pick)
-   - onConfirm(choice): return nothing to close, { error } to stay open with
-     that message, or a Promise of either (the sheet shows busyLabel)
+   - fields: optional [{ name, label (trusted HTML), placeholder, maxLength,
+     mustBe }] text boxes under the body. A field with mustBe (deleting a club
+     match or tournament: "delete") keeps confirm disabled until it's typed
+     (any case, spaces trimmed); the others are free text (a reason). Typed
+     values live in ui.confirm.values (the delegated input listener, no
+     re-render), so a background render keeps them.
+   - onConfirm(choice, values): return nothing to close, { error } to stay
+     open with that message, or a Promise of either (the sheet shows busyLabel)
    - onCancel(): optional
    ui isn't persisted, so a pending confirmation never survives a reload.
    Don't reintroduce window.confirm() or "tap again to confirm" buttons. */
 function askConfirm(opts){
-  ui.confirm = Object.assign({ cancelLabel: "Cancel", busyLabel: "Working…", tone: "danger", icon: "", choices: null }, opts,
-    { choice: opts.choice != null ? String(opts.choice) : null, busy: false, error: null });
+  ui.confirm = Object.assign({ cancelLabel: "Cancel", busyLabel: "Working…", tone: "danger", icon: "", choices: null, fields: null }, opts,
+    { choice: opts.choice != null ? String(opts.choice) : null, values: {}, busy: false, error: null });
   render();
+}
+/* Can the confirmation go ahead: a choice picked (when there are choices)
+   and every mustBe field typed. */
+function confirmReady(c){
+  if (c.choices && c.choices.length && c.choice == null) return false;
+  return (c.fields || []).every(f => !f.mustBe || String(c.values[f.name] || "").trim().toLowerCase() === f.mustBe.toLowerCase());
 }
 function renderConfirmModal(){
   const c = ui.confirm;
-  const needChoice = !!(c.choices && c.choices.length && c.choice == null);
   const okLabel = typeof c.confirmLabel === "function" ? c.confirmLabel(c.choice) : c.confirmLabel;
   return `
     <div class="modal-backdrop">
@@ -147,24 +158,31 @@ function renderConfirmModal(){
           <button type="button" data-action="confirm-pick" data-value="${escapeHtml(String(ch.value))}" class="bowler-pick-row ${c.choice === String(ch.value) ? "active" : ""}" style="height:60px;" ${c.busy ? "disabled" : ""}>
             <span class="name">${escapeHtml(ch.label)}</span>${ch.sub ? `<span class="figs">${escapeHtml(ch.sub)}</span>` : ""}
           </button>`).join("")}</div>` : ""}
+        ${(c.fields || []).map(f => `
+          <label class="confirm-field">
+            <span>${f.label}</span>
+            <input type="text" data-confirm-field="${escapeHtml(f.name)}" value="${escapeHtml(c.values[f.name] || "")}"
+              ${f.placeholder ? `placeholder="${escapeHtml(f.placeholder)}"` : ""} ${f.maxLength ? `maxlength="${f.maxLength}"` : ""}
+              autocomplete="off" autocapitalize="off" autocorrect="off" spellcheck="false" ${c.busy ? "disabled" : ""}>
+          </label>`).join("")}
         ${c.error ? `<p class="form-error">${escapeHtml(c.error)}</p>` : ""}
         <div class="confirm-actions">
           <button type="button" data-action="confirm-cancel" class="ghost" ${c.busy ? "disabled" : ""}>${escapeHtml(c.cancelLabel)}</button>
-          <button type="button" data-action="confirm-ok" class="primary${c.tone === "danger" ? " danger-confirm" : ""}" ${c.busy || needChoice ? "disabled" : ""}>${escapeHtml(c.busy ? c.busyLabel : okLabel)}</button>
+          <button type="button" data-action="confirm-ok" class="primary${c.tone === "danger" ? " danger-confirm" : ""}" ${c.busy || !confirmReady(c) ? "disabled" : ""}>${escapeHtml(c.busy ? c.busyLabel : okLabel)}</button>
         </div>
       </div>
     </div>`;
 }
 function runConfirm(){
   const c = ui.confirm;
-  if (!c || c.busy || (c.choices && c.choices.length && c.choice == null)) return;
+  if (!c || c.busy || !confirmReady(c)) return;
   const done = res => {
     if (ui.confirm !== c) return; // the handler already moved on (e.g. leaveMatch reset ui)
     if (res && res.error){ c.busy = false; c.error = res.error; } else ui.confirm = null;
     render();
   };
   let res;
-  try { res = c.onConfirm(c.choice); } catch (err){ res = { error: err.message || String(err) }; }
+  try { res = c.onConfirm(c.choice, Object.assign({}, c.values)); } catch (err){ res = { error: err.message || String(err) }; }
   if (res && typeof res.then === "function"){
     c.busy = true; c.error = null; render();
     res.then(done, err => done({ error: err.message || String(err) }));

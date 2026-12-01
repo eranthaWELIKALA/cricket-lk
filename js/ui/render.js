@@ -350,12 +350,17 @@ function render(){
   const confirmRoot = document.getElementById("confirm-root");
   const prevConfirm = confirmRoot.querySelector("[data-keep-scroll]");
   const confirmTop = prevConfirm ? prevConfirm.scrollTop : null;
+  // A box being typed in (askConfirm's fields) keeps focus and caret.
+  const typing = document.activeElement && confirmRoot.contains(document.activeElement) && document.activeElement.dataset.confirmField
+    ? { name: document.activeElement.dataset.confirmField, at: document.activeElement.selectionStart, to: document.activeElement.selectionEnd } : null;
   confirmRoot.innerHTML = ui.confirm ? renderConfirmModal() : "";
   const againConfirm = confirmTop != null && confirmRoot.querySelector("[data-keep-scroll]");
   if (againConfirm){
     againConfirm.classList.add("no-anim"); againConfirm.scrollTop = confirmTop;
     againConfirm.closest(".modal-backdrop").classList.add("no-anim");
   }
+  const typed = typing && confirmRoot.querySelector(`[data-confirm-field="${typing.name}"]`);
+  if (typed && !typed.disabled){ typed.focus(); try { typed.setSelectionRange(typing.at, typing.to); } catch (_){} }
   showBoardAboveSheet();
   focusLatestBalls();
   showActiveTabs();

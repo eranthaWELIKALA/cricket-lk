@@ -1946,80 +1946,180 @@ async function main(){
     assert(shown.tournament_preset.endedAt === 9, "a pending end shows as ended before it syncs");
   }
 
-  // --- a club admin deletes a tournament with no matches (supabase/024) ---
+  // --- deleting club matches & tournaments: Recently deleted (supabase/026) ---
   {
-    const doc = win.document, app = () => doc.querySelector("#app");
+    const doc = win.document, app = () => doc.querySelector("#app"), cRoot = () => doc.querySelector("#confirm-root");
     const op = (kind, args, extra) => Object.assign({ id: Math.random().toString(36), kind, args, userId: "u1", createdAt: 1, failed: false }, extra);
-    // what can't be deleted, and the queued ops a delete drops
+    const typeIn = (name, value) => {
+      const inp = cRoot().querySelector(`[data-confirm-field="${name}"]`);
+      inp.value = value; inp.dispatchEvent(new win.Event("input", { bubbles: true }));
+    };
+    const okBtn = () => cRoot().querySelector('[data-action="confirm-ok"]');
+
+    // what can't be deleted yet, and the queued ops a tournament delete drops
     const t0 = { id: "T", matches: [] };
     assert(win.tournamentDeleteBlock(t0, [], null) === null, "an empty tournament can be deleted");
-    assert(/has 2 matches/.test(win.tournamentDeleteBlock({ id: "T", matches: [{}, {}] }, [], null)), "one with matches can't");
-    assert(/waiting to sync/.test(win.tournamentDeleteBlock(t0, [op("match", { id: "m", tournamentId: "T" })], null)), "nor one with a match still waiting to sync");
-    assert(/being scored/.test(win.tournamentDeleteBlock(t0, [], { tournamentId: "T", status: "live" })) && win.tournamentDeleteBlock(t0, [], { tournamentId: "X", status: "live" }) === null,
-      "nor one whose match is being scored here (another tournament's match doesn't count)");
+    assert(win.tournamentDeleteBlock({ id: "T", matches: [{}, {}] }, [], null) === null, "so can one with matches (they go to Recently deleted with it)");
+    assert(/waiting to sync/.test(win.tournamentDeleteBlock(t0, [op("match", { id: "m", tournamentId: "T" })], null)), "not while a match in it is still waiting to sync");
+    assert(/being scored/.test(win.tournamentDeleteBlock(t0, [], { tournamentId: "T", status: "live" })) && /open on this phone/.test(win.tournamentDeleteBlock(t0, [], { tournamentId: "T", status: "complete" }))
+      && win.tournamentDeleteBlock(t0, [], { tournamentId: "X", status: "live" }) === null, "nor while one of its matches is open here (another tournament's doesn't count)");
     const q = [op("tournament.create", { id: "T" }), op("tournament.update", { id: "T" }), op("team.save", { id: "tm", tournamentId: "T" }, { failed: true }),
       op("team.save", { id: "tm2", tournamentId: "U" }), op("tournament.update", { id: "T" }, { userId: "u2" }), op("match", { id: "m", tournamentId: "U" })];
     assert(win.dropTournamentOps(q, "T", "u1").map(o => o.args.id).join() === "tm2,T,m", "a delete drops this user's create/update/team ops for it (failed ones too), nothing else");
+    const cm = { id: "m1", clubId: "c1" };
+    assert(win.matchDeleteBlock(cm, [], null) === null, "a synced club match can be deleted");
+    assert(/club match/.test(win.matchDeleteBlock({ id: "g1" }, [], null)), "a guest match can't (it's on this phone only)");
+    assert(/waiting to sync/.test(win.matchDeleteBlock(cm, [op("match", { id: "m1" })], null)) && win.matchDeleteBlock(cm, [op("match", { id: "m2" })], null) === null,
+      "not while its own upload is still queued here");
+    assert(/open on this phone/.test(win.matchDeleteBlock(cm, [], { archivedId: "m1", status: "complete" })) && /open/.test(win.matchDeleteBlock(cm, [], { reopenedFrom: "m1", status: "live" }))
+      && /open/.test(win.matchDeleteBlock(cm, [], { superOverOf: { id: "m1" }, status: "live" })) && win.matchDeleteBlock(cm, [], { archivedId: "m9", status: "live" }) === null,
+      "nor while it's open here (on Result, reopened, its super over being played)");
 
-    // the dashboard: Delete tournament on an empty Overview, for an admin
+    // the typed confirmation
+    const cf = { choices: null, fields: [{ name: "reason" }, { name: "confirm", mustBe: "delete" }], values: {} };
+    assert(!win.confirmReady(cf), "confirm waits for the word");
+    cf.values.confirm = "  DeLeTe "; assert(win.confirmReady(cf), "any case, spaces trimmed");
+    cf.values.confirm = "delet"; assert(!win.confirmReady(cf), "part of it isn't enough");
+    const now = Date.parse("2026-12-01T10:00:00Z");
+    assert(/^Kept until /.test(win.trashLeftText(new Date(now + 6.5 * 864e5).toISOString(), now)), "an item says the day it goes for good");
+    assert(win.trashLeftText(new Date(now + 3 * 36e5 + 1).toISOString(), now) === "Gone for good in 4 hours" && win.trashLeftText(new Date(now + 6e4).toISOString(), now) === "Gone for good in 1 hour",
+      "...and on its last day, the hours left");
+
+    // a club admin, a stand-in cloud
     win.eval(`window.__prevSession = session; window.__prevClient = supabaseClient; state.match = null; state.snapshots = [];
       session = { user: { id: "u1" } }; ui = defaultUi(); outbox = [];
-      window.__rpc = []; window.__rpcResult = { data: "deleted", error: null };
-      const chain = () => { const c = { then: (ok, no) => Promise.resolve({ data: [], error: null }).then(ok, no) };
-        ["select", "eq", "order", "maybeSingle", "range", "in"].forEach(f => { c[f] = () => c; }); return c; };
-      supabaseClient = { from: chain, rpc: async (fn, args) => { __rpc.push([fn, args]); return __rpcResult; } };
+      window.__rpc = []; window.__rpcFor = {}; window.__tables = {};
+      const chain = table => { const c = { then: (ok, no) => Promise.resolve({ data: (__tables[table] !== undefined ? __tables[table] : []), error: null }).then(ok, no) };
+        ["select", "eq", "order", "maybeSingle", "single", "range", "in", "gt"].forEach(f => { c[f] = () => c; }); return c; };
+      supabaseClient = { from: chain, rpc: async (fn, args) => { __rpc.push([fn, args]); return __rpcFor[fn] || { data: null, error: null }; } };
+      window.__calls = fn => __rpc.filter(c => c[0] === fn);
       ui.myClubs = [{ id: "c1", name: "KICC", role: "owner" }];
-      ui.club = { id: "c1", name: "KICC", members: [], invites: [], roster: [], matches: [], presets: { match: [], tournament: [], points: [] },
-        tournaments: [{ id: "kt", name: "Tue Nov 10 2026", created_at: new Date().toISOString() }, { id: "kt2", name: "Tue Nov 10 2026", created_at: new Date().toISOString() }] };
+      ui.club = { id: "c1", name: "KICC", members: [], invites: [], roster: [], matches: [], presets: { match: [], tournament: [], points: [] }, trash: [],
+        tournaments: [{ id: "kt", name: "Sunday Cup", created_at: new Date().toISOString() }, { id: "kt2", name: "Tue Nov 10 2026", created_at: new Date().toISOString() }] };
+      __tables.clubs = { id: "c1", name: "KICC" };
+      __tables.tournaments = [{ id: "kt2", name: "Tue Nov 10 2026", created_at: new Date().toISOString() }];
       cacheFor().clubs.c1 = { id: "c1", tournaments: JSON.parse(JSON.stringify(ui.club.tournaments)) }; cacheFor().tournaments.kt = { id: "kt" };
       outbox = [{ id: "o1", kind: "team.save", args: { id: "tm1", tournamentId: "kt", name: "Reds", players: [] }, userId: "u1", createdAt: 1, failed: true }];
+      // a match of the tournament scored on this phone
+      const km = createResultOnlyMatch({ teamA: "Reds", teamB: "Blues", oversLimit: 6, playersPerSide: 11, battingFirst: "A" }, [{ runs: 50, wickets: 2, balls: 36 }, { runs: 40, wickets: 5, balls: 36 }]);
+      Object.assign(km, { id: "km1", clubId: "c1", tournamentId: "kt", completedAt: Date.now() });
+      state.matchHistory.km1 = km;
       state.activeClubId = "c1"; ui.currentClubId = "c1"; ui.currentTournamentId = "kt";
-      ui.clubTournament = { id: "kt", name: "Tue Nov 10 2026", organizer_club_id: "c1", tournament_preset: { pointsForWin: 2 }, matches: [],
-        teams: [{ id: "tm1", name: "Reds", players: [] }] };
+      ui.clubTournament = { id: "kt", name: "Sunday Cup", organizer_club_id: "c1", tournament_preset: { pointsForWin: 2 },
+        matches: [{ id: "km1", data: JSON.parse(JSON.stringify(km)) }], teams: [{ id: "tm1", name: "Reds", players: [] }] };
       ui.tournamentTab = "overview"; state.view = "clubTournamentDashboard"; render();`);
     const delBtn = () => app().querySelector('[data-action="delete-tournament"]');
-    assert(delBtn(), "an empty tournament's Overview has Delete tournament for a club admin");
+    assert(delBtn() && !delBtn().disabled, "a tournament with a match has Delete tournament for a club admin");
     win.eval(`ui.tournamentTab = "fixtures"; render();`);
     assert(!delBtn(), "...on the Overview only");
     win.eval(`ui.tournamentTab = "overview"; ui.myClubs[0].role = "player"; render();`);
     assert(!delBtn(), "a player who only plays for the club doesn't get it");
     win.eval(`ui.myClubs = [{ id: "other", name: "My XI", role: "owner" }]; render();`);
     assert(!delBtn(), "nor does anyone the club list doesn't have as its admin");
-    win.eval(`ui.myClubs = [{ id: "c1", name: "KICC", role: "owner" }]; ui.clubTournament.matches = [{ id: "m1", data: { id: "m1", teamA: "A", teamB: "B", innings: [], completedAt: 1 } }]; render();`);
-    assert(!delBtn(), "a tournament with a match has no Delete");
-    win.eval(`ui.clubTournament.matches = []; render();`);
+    win.eval(`ui.myClubs = [{ id: "c1", name: "KICC", role: "owner" }]; outbox.push({ id: "o9", kind: "match", args: { id: "km2", tournamentId: "kt" }, userId: "u1", createdAt: 2, failed: false }); render();`);
+    assert(delBtn().disabled && /waiting to sync/.test(app().textContent), "a match of it still to sync: the button is off and says why");
+    win.eval(`outbox = outbox.filter(o => o.id !== "o9"); render();`);
 
-    // 024 not run: the sheet stays open and says so
-    win.eval(`__rpcResult = { data: null, error: { code: "PGRST202", message: "not found" } };`);
+    // it asks: what goes, where to restore it, a reason, the word
     delBtn().click();
-    assert(/Delete Tue Nov 10 2026\?/.test(doc.querySelector("#confirm-root").textContent) && /team goes with it/.test(doc.querySelector("#confirm-root").textContent),
-      "it asks first, saying its team goes too");
-    doc.querySelector('#confirm-root [data-action="confirm-ok"]').click();
-    await wait(10);
-    assert(/024_delete_empty_tournament/.test(doc.querySelector("#confirm-root").textContent) && win.eval("state.view") === "clubTournamentDashboard",
-      "without 024 the sheet stays open and says which SQL to run");
-    win.eval(`ui.confirm = null; __rpcResult = { data: "deleted", error: null }; __rpc = []; render();`);
+    assert(/Delete Sunday Cup\?/.test(cRoot().textContent) && /1 match come off/.test(cRoot().textContent) && /its team goes too/.test(cRoot().textContent)
+      && /Admins → Recently deleted/.test(cRoot().textContent) && /7 days/.test(cRoot().textContent), "it says what goes and where it can be restored for 7 days");
+    assert(okBtn().disabled, "Delete stays off until the word is typed");
+    typeIn("reason", "Made by mistake");
+    typeIn("confirm", "del");
+    assert(okBtn().disabled, "...all of it");
+    typeIn("confirm", "Delete");
+    assert(!okBtn().disabled, "typed: Delete is on");
+    win.eval(`render();`);
+    assert(cRoot().querySelector('[data-confirm-field="reason"]').value === "Made by mistake" && !okBtn().disabled, "a re-render keeps what was typed");
 
-    delBtn().click();
-    doc.querySelector('#confirm-root [data-action="confirm-ok"]').click();
+    // 026 not run: the sheet stays open and says so
+    win.eval(`__rpcFor.delete_club_tournament = { data: null, error: { code: "PGRST202", message: "not found" } };`);
+    okBtn().click();
     await wait(10);
-    assert(win.eval(`JSON.stringify(__rpc)`) === JSON.stringify([["delete_club_tournament", { _tournament_id: "kt" }]]), "it asks the server to delete it");
-    assert(win.eval("state.view") === "home" && win.eval("state.activeClubId") === "c1" && !doc.querySelector("#confirm-root .modal")
+    assert(/026_recently_deleted/.test(cRoot().textContent) && win.eval("state.view") === "clubTournamentDashboard", "without 026 the sheet stays open and says which SQL to run");
+    win.eval(`__rpcFor.delete_club_tournament = { data: { status: "deleted", trashId: "tr1", matchIds: ["km1"] }, error: null }; __rpc = []; render();`);
+    okBtn().click();
+    await wait(30);
+    assert(JSON.stringify(win.eval(`__calls("delete_club_tournament")`)) === JSON.stringify([["delete_club_tournament", { _tournament_id: "kt", _reason: "Made by mistake" }]]),
+      "it asks the server, with the reason");
+    assert(win.eval("state.view") === "home" && win.eval("state.activeClubId") === "c1" && !cRoot().querySelector(".modal")
       && !app().querySelector('[data-action="open-club-tournament"][data-id="kt"]') && app().querySelector('[data-action="open-club-tournament"][data-id="kt2"]'),
       "then the club's Home, which no longer lists it (the other one stays)");
-    assert(win.eval(`outbox.length === 0 && !cacheFor().tournaments.kt && cacheFor().clubs.c1.tournaments.map(x => x.id).join() === "kt2"`),
-      "its queued team change and its read-cache copy are gone");
+    assert(win.eval(`outbox.length === 0 && !cacheFor().tournaments.kt`), "its queued team change and its read-cache copy are gone");
+    assert(win.eval(`!state.matchHistory.km1`), "its match left this phone's archive");
+    assert(win.eval(`__calls("club_trash_list").length`) >= 1, "and the club reloads (Recently deleted included)");
 
     // made offline, never synced: the delete just drops its queued ops, no server call
     win.eval(`__rpc = []; outbox = [{ id: "o2", kind: "tournament.create", args: { id: "kt3", clubId: "c1", name: "Oops", preset: {} }, userId: "u1", createdAt: 1, failed: false }];`);
     const r3 = await win.eval(`deleteClubTournament({ id: "kt3", name: "Oops", organizer_club_id: "c1", matches: [], teams: [] })`);
     assert(r3.ok && win.eval("outbox.length") === 0 && win.eval("__rpc.length") === 0, "a tournament made offline is deleted by dropping its queued create");
-    // offline, a synced one has to wait
     win.eval(`session.offline = true;`);
-    const r4 = await win.eval(`deleteClubTournament({ id: "kt2", name: "x", organizer_club_id: "c1", matches: [], teams: [] })`);
+    const r4 = await win.eval(`deleteClubTournament({ id: "kt2", name: "x", organizer_club_id: "c1", matches: [], teams: [] }, "")`);
     assert(/offline/i.test(r4.error) && win.eval("__rpc.length") === 0, "offline, a synced tournament can't be deleted yet");
+    win.eval(`session.offline = false;`);
+
+    // a match, from its scorecard sheet
+    win.eval(`const m2 = createResultOnlyMatch({ teamA: "Lions", teamB: "Tigers", oversLimit: 6, playersPerSide: 11, battingFirst: "A" }, [{ runs: 60, wickets: 2, balls: 36 }, { runs: 61, wickets: 1, balls: 30 }]);
+      Object.assign(m2, { id: "cm1", clubId: "c1", completedAt: Date.now() });
+      state.matchHistory.cm1 = m2; keepMatchLogs("cm1", m2); __rpc = []; state.view = "home"; render(); openMatchDetail("cm1");`);
+    const delMatch = () => doc.querySelector('#modal-root [data-action="delete-club-match"]');
+    assert(delMatch() && !delMatch().disabled, "a club match's scorecard sheet has Delete match for a club admin");
+    assert(win.eval(`["publicTournament", "playerProfile", "premierStats"].every(v => !canDeleteClubMatch(state.matchHistory.cm1, v)) && canDeleteClubMatch(state.matchHistory.cm1, "clubStats")`),
+      "not from a tournament's public page, a profile or Premier");
+    win.eval(`ui.myClubs[0].role = "player"; render();`);
+    assert(!delMatch(), "nor for a player who only plays for the club");
+    win.eval(`ui.myClubs[0].role = "owner"; outbox = [{ id: "o3", kind: "match", args: { id: "cm1", clubId: "c1" }, userId: "u1", createdAt: 3, failed: false }]; render();`);
+    assert(delMatch().disabled && /waiting to sync/.test(doc.querySelector("#modal-root").textContent), "still to sync: off, and says why");
+    win.eval(`outbox = []; render();`);
+    delMatch().click();
+    assert(/Delete this match\?/.test(cRoot().textContent) && /Lions v Tigers/.test(cRoot().textContent) && /everyone's stats/.test(cRoot().textContent)
+      && /Recently deleted/.test(cRoot().textContent) && okBtn().disabled, "it asks, naming the match, and waits for the word");
+    win.eval(`__rpcFor.delete_club_match = { data: { status: "deleted", trashId: "tr2" }, error: null };`);
+    typeIn("confirm", "delete");
+    cRoot().querySelector('[data-confirm-field="confirm"]').dispatchEvent(new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true }));
+    await wait(30);
+    assert(JSON.stringify(win.eval(`__calls("delete_club_match")`)) === JSON.stringify([["delete_club_match", { _match_id: "cm1", _reason: null }]]), "Enter confirms; no reason is null");
+    assert(win.eval(`!state.matchHistory.cm1 && !ui.matchDetail && !matchLogStore().cm1`), "it leaves this phone's archive (and its kept log) and the sheet closes");
+
+    // this phone's copy comes back when it's restored
+    win.eval(`window.__stash = {}; deletedMatchStash.put = async (k, v) => { __stash[k] = JSON.parse(JSON.stringify(v)); };
+      deletedMatchStash.all = async () => Object.values(__stash); deletedMatchStash.del = async k => { delete __stash[k]; };
+      const m3 = createResultOnlyMatch({ teamA: "Owls", teamB: "Hawks", oversLimit: 6, playersPerSide: 11, battingFirst: "A" }, [{ runs: 30, wickets: 2, balls: 36 }, { runs: 31, wickets: 1, balls: 30 }]);
+      Object.assign(m3, { id: "cm2", clubId: "c1", completedAt: Date.now() }); state.matchHistory.cm2 = m3;
+      const store = matchLogStore(); store.cm2 = { at: Date.now(), innings: [{ log: [{ t: "end" }], logBase: {} }, null] }; DB.save(MATCH_LOGS_KEY, store);
+      forgetDeletedMatches(["cm2"]);`);
+    assert(win.eval(`!state.matchHistory.cm2 && __stash.cm2 && __stash.cm2.logs.innings[0].log.length === 1`), "a forgotten club match is kept aside, with its log");
+    assert(await win.eval(`recoverRestoredMatches("c1", ["zz"])`) === false && win.eval(`!!__stash.cm2`), "while it's still deleted it stays aside");
+    assert(await win.eval(`recoverRestoredMatches("c1", ["cm2"])`) === true && win.eval(`!!state.matchHistory.cm2 && matchLogStore().cm2.innings[0].log.length === 1 && !__stash.cm2`),
+      "back in the cloud: back in the archive with its log, editable here again");
+    win.eval(`__stash.old = { id: "old", clubId: "c1", at: Date.now() - 9 * 864e5, entry: { id: "old" } };`);
+    assert(await win.eval(`recoverRestoredMatches("c1", ["old"])`) === false && win.eval(`!__stash.old && !state.matchHistory.old`), "a copy older than 8 days is dropped");
+
+    // Admins → Recently deleted
+    const soon = new Date(Date.now() + 5 * 36e5).toISOString(), later = new Date(Date.now() + 6 * 864e5).toISOString();
+    win.eval(`ui.club = Object.assign({}, ui.club || {}, { id: "c1", name: "KICC", members: [], invites: [], roster: [], matches: [], tournaments: [],
+        presets: { match: [], tournament: [], points: [] }, trash: [
+          { id: "tr1", kind: "tournament", itemId: "kt", summary: { name: "Sunday Cup", matches: 1, teams: 1 }, reason: "Made by mistake", deletedByName: "Asha", deletedAt: new Date().toISOString(), purgeAfter: "${later}" },
+          { id: "tr2", kind: "match", itemId: "cm1", summary: { teamA: "Lions", teamB: "Tigers", result: "Tigers won by 9 wickets" }, reason: "", deletedByName: "", deletedAt: new Date().toISOString(), purgeAfter: "${soon}" },
+          { id: "tr3", kind: "match", itemId: "x", summary: { teamA: "Gone", teamB: "Gone" }, purgeAfter: new Date(Date.now() - 1000).toISOString() }] });
+      ui.clubBusy = false; state.view = "clubAdmins"; ui.currentClubId = "c1"; render();`);
+    const rows = [...app().querySelectorAll(".trash-row")];
+    assert(rows.length === 2 && /Sunday Cup/.test(rows[0].textContent) && /1 match · 1 team/.test(rows[0].textContent) && /Deleted by Asha/.test(rows[0].textContent)
+      && /“Made by mistake”/.test(rows[0].textContent) && /Kept until/.test(rows[0].textContent), "Admins lists what was deleted: what, who, why, until when");
+    assert(/Lions v Tigers/.test(rows[1].textContent) && /Gone for good in 5 hours/.test(rows[1].textContent) && rows[1].querySelector(".trash-left.soon"),
+      "one about to go says so; an expired one isn't listed");
+    win.eval(`__rpc = []; __rpcFor.restore_club_trash = { data: { status: "restored", kind: "tournament", itemId: "kt", matchIds: ["km1"] }, error: null };`);
+    rows[0].querySelector('[data-action="restore-trash"]').click();
+    assert(/Restore Sunday Cup\?/.test(cRoot().textContent) && /1 team and 1 match/.test(cRoot().textContent) && !okBtn().disabled, "restoring asks first (no word to type)");
+    okBtn().click();
+    await wait(30);
+    assert(JSON.stringify(win.eval(`__calls("restore_club_trash")`)) === JSON.stringify([["restore_club_trash", { _trash_id: "tr1" }]]) && win.eval(`__calls("club_trash_list").length`) >= 1,
+      "it asks the server, then the club reloads");
+    win.eval(`ui.club.trash_unavailable = true; ui.club.trash = []; ui.clubBusy = false; render();`);
+    assert(/026_recently_deleted/.test(app().textContent), "before 026, Admins says which SQL to run");
     win.eval(`session = window.__prevSession; supabaseClient = window.__prevClient; outbox = []; cloudCache = null; state.activeClubId = null;
-      ui = defaultUi(); state.view = "home"; save(); render();`);
+      delete state.matchHistory.cm2; ui = defaultUi(); state.view = "home"; save(); render();`);
   }
 
   // --- wickets off a wide / no-ball ---

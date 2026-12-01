@@ -377,6 +377,8 @@ document.addEventListener("click", (e) => {
   else if (action === "end-tournament") askEndTournament();
   else if (action === "reopen-tournament") askReopenTournament();
   else if (action === "delete-tournament") askDeleteTournament();
+  else if (action === "delete-club-match") askDeleteClubMatch();
+  else if (action === "restore-trash") askRestoreTrash(btn.dataset.id);
   else if (action === "share-tournament") shareTournamentResults();
   else if (action === "share-tournament-link") askShareTournamentLink();
   // From the share sheet: the public page as anyone with the link sees it, loaded fresh.
@@ -577,6 +579,11 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (e.target.dataset.pickEnter === "opening-use") useOpeningTyped();
   }
+  // A confirmation's typed box: Enter confirms, once it's ready.
+  if (e.key === "Enter" && e.target.dataset && e.target.dataset.confirmField && ui.confirm){
+    e.preventDefault();
+    runConfirm();
+  }
   if (e.key === "Escape"){
     if (ui.confirm) cancelConfirm();
     else if (ui.tournamentTeamEdit && document.querySelector(".team-modal")) closeTeamEdit();
@@ -590,6 +597,16 @@ document.addEventListener("pointerdown", (e) => {
   if (e.target.closest && e.target.closest(".combo-opt")) e.preventDefault();
 });
 document.addEventListener("input", (e) => {
+  // A confirmation's typed box (askConfirm fields): kept in ui.confirm, and
+  // the confirm button follows it, without a re-render.
+  if (e.target.dataset && e.target.dataset.confirmField){
+    const c = ui.confirm;
+    if (!c) return;
+    c.values[e.target.dataset.confirmField] = e.target.value;
+    const ok = document.querySelector('#confirm-root [data-action="confirm-ok"]');
+    if (ok) ok.disabled = c.busy || !confirmReady(c);
+    return;
+  }
   // Premier → Players: the search box refills the rows, without a re-render.
   if (e.target.matches && e.target.matches("[data-premier-search]")){
     ui.premierPlayerQuery = e.target.value;
