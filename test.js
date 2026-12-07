@@ -4102,6 +4102,42 @@ async function main(){
       state.match = null; state.snapshots = []; state.activeClubId = null; state.viewClubId = null; state.viewTournamentId = null; ui = defaultUi(); state.view = "home"; save(); render();`);
   }
 
+  // --- away from a club tournament match in progress: Home and the tournament still load (they used to spin until it ended) ---
+  {
+    const doc = win.document;
+    const tick = () => new Promise(r => setTimeout(r, 0));
+    win.eval(`state.match = null; state.snapshots = [];
+      window.__awPrev = { session, client: supabaseClient, fetchT: fetchClubTournamentDetail, fetchC: fetchClubDetail, myClubs: fetchMyClubs };
+      session = { user: { id: "u1" } }; supabaseClient = {};
+      window.__awLoads = { club: [], tournament: [] };
+      fetchClubDetail = async id => { __awLoads.club.push(id); ui.club = { id, name: "KICC", roster: [], members: [], matches: [], tournaments: [{ id: "KT", name: "KICC Cup" }], presets: { match: [], tournament: [] }, invites: [], deletedMatchIds: [] }; };
+      fetchMyClubs = async () => { ui.myClubs = [{ id: "kc", name: "KICC", role: "owner" }]; };
+      fetchClubTournamentDetail = async id => { __awLoads.tournament.push(id); ui.clubTournament = { id, name: "KICC Cup", organizer_club_id: "kc", tournament_preset: {}, matches: [], teams: [] }; };
+      ui = defaultUi();   // as after a reload: nothing loaded yet
+      state.activeClubId = "kc";
+      state.match = createMatch({ teamA: "Reds", teamB: "Blues", oversLimit: 5, playersPerSide: 6, battingFirst: "A", tournamentId: "KT" });
+      state.match.clubId = "kc"; state.match.matchType = "tournament";
+      state.view = "home"; render();`);
+    await tick(); await tick();
+    assert(doc.querySelector("#opening-form") && win.eval("__awLoads.club.join()") === "kc", "the match is on screen, its club loaded for the pick sheets");
+    doc.querySelector('#app [data-action="open-side-menu"]').click();
+    doc.querySelector('#app .side-menu [data-action="go-view"][data-view="home"]').click();
+    await tick(); await tick();
+    const row = doc.querySelector('#app [data-action="open-club-tournament"][data-id="KT"]');
+    assert(win.eval("ui.awayFromMatch") === true && win.eval("!!ui.myClubs") && row,
+      "away from the match, Home loads the clubs (lost on a reload) and lists the club's tournament");
+    row.click();
+    await tick(); await tick();
+    assert(win.eval("__awLoads.tournament.join()") === "KT" && win.eval("state.view") === "clubTournamentDashboard"
+      && /KICC Cup/.test((doc.querySelector("#app h1") || {}).textContent || "") && !doc.querySelector("#app .screen .loading-block"),
+      "...and opening it loads the tournament while the match is still going, instead of spinning until it ends: " + (doc.querySelector("#app h1") || {}).textContent);
+    assert(win.eval("__awLoads.club.join()") === "kc", "the match's club stays the one loaded (its roster is what the pick sheets read)");
+    doc.querySelector('#app [data-action="resume-match"]').click();
+    assert(doc.querySelector("#opening-form") && win.eval("ui.awayFromMatch") === false, "Resume goes back to the match");
+    win.eval(`({ session, client: supabaseClient, fetchT: fetchClubTournamentDetail, fetchC: fetchClubDetail, myClubs: fetchMyClubs } = window.__awPrev);
+      state.match = null; state.snapshots = []; state.activeClubId = null; state.viewClubId = null; state.viewTournamentId = null; ui = defaultUi(); state.view = "home"; save(); render();`);
+  }
+
   // --- Opening the app: Home, not the screen it was last left on (a URL that names a screen still opens it) ---
   {
     const saved = (view, extra) => w => w.localStorage.setItem("cricket.lk.v2", JSON.stringify(Object.assign({
