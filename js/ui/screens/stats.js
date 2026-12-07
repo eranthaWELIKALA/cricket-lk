@@ -297,7 +297,7 @@ function renderLeaderboards(totals, opts){
       <div class="lb-head"><h3>${LEADERBOARD_TITLES[tab]}</h3>${listed ? `<span class="lb-count">${listed} player${listed === 1 ? "" : "s"}</span>` : ""}${listed ? `<button type="button" data-action="export-csv" data-table="${tab}" class="lb-csv" aria-label="Download as a CSV file">CSV</button>` : ""}</div>
       ${tab === "mvp" ? `
         <p class="hint points-using">Counted with the <b>${escapeHtml(points.name)}</b> points ${presetInfoButtonHtml("points", points.id, "leaderboard-points", points.name)}${o.where ? ` · change them in ${escapeHtml(o.where)}` : ""}</p>
-        ${presetInfoPanelHtml("leaderboard-points")}` : ""}
+        ${presetInfoPanelHtml("leaderboard-points", [points])}` : ""}
       ${leaderboardTable(tab, totals)}
     </div>
   `;

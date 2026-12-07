@@ -286,7 +286,7 @@ function presetPickerHtml({ presets, activeId, pickAction, kind, slot }){
         </span>
       `).join("")}
     </div>
-    ${presetInfoPanelHtml(slot)}
+    ${presetInfoPanelHtml(slot, presets)}
   `;
 }
 /* `id` null: describes whatever the neighbouring <select> shows (.select-with-info). */
@@ -299,7 +299,10 @@ function presetInfoOpen(slot, id){
   return !!p && p.view === state.view && p.slot === slot && (id == null || p.id === id);
 }
 /* Looks a preset up in every list it could come from (guest, club, the
-   current setup's choices) -- ids don't collide across them. */
+   built-in points). Ids can collide: a guest's seeded copy of a built-in
+   keeps the built-in's id (and the numbers it was seeded with), so a caller
+   that knows which presets its ⓘ buttons came from passes them to
+   presetInfoPanelHtml, which looks there first. */
 function presetForInfo(kind, id){
   const lists = kind === "match"
     ? [Object.values(state.matchPresets), (ui.club && ui.club.presets && ui.club.presets.match) || []]
@@ -310,10 +313,13 @@ function presetForInfo(kind, id){
   for (const list of lists){ const hit = list.find(p => p.id === id); if (hit) return hit; }
   return null;
 }
-function presetInfoPanelHtml(slot){
+/* `shown`: the presets this slot's ⓘ buttons were drawn from, if known -- a
+   club with none of its own uses the built-ins, which a by-id search would
+   find as this phone's guest copy instead. */
+function presetInfoPanelHtml(slot, shown){
   if (!presetInfoOpen(slot)) return "";
   const { kind, id } = ui.presetInfo;
-  const p = presetForInfo(kind, id);
+  const p = (shown || []).find(x => x && x.id === id) || presetForInfo(kind, id);
   if (!p) return "";
   let rows;
   if (kind === "match") rows = describeMatchPreset(p);

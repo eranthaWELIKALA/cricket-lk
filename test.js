@@ -1261,6 +1261,14 @@ async function main(){
     doc.querySelector('#app .preset-info-btn').click();
     panel = doc.querySelector("#app .preset-info");
     assert(panel && /Played as T20/.test(panel.textContent) && /Win 2 · Tie 1 · Loss 0/.test(panel.textContent), "tournament setup: ⓘ explains the points system");
+    // A club with no match presets is offered the built-ins: their ⓘ describes
+    // those, not a guest copy changed on this phone (it has the same id).
+    win.eval(`state.matchPresets["preset-t10"] = Object.assign({}, state.matchPresets["preset-t10"], { oversLimit: 7 });
+      ui.presetInfo = { view: state.view, slot: "match-setup", kind: "match", id: "preset-t10" };`);
+    const pickerInfo = list => win.eval(`presetPickerHtml({ presets: ${list}, activeId: null, pickAction: "pick-match-preset", kind: "match", slot: "match-setup" })`);
+    assert(/10 overs per innings/.test(pickerInfo("DEFAULT_MATCH_PRESETS")) && !/7 overs per innings/.test(pickerInfo("DEFAULT_MATCH_PRESETS")), "club setup offering the built-ins: the ⓘ describes the built-in, not the guest's copy");
+    assert(/7 overs per innings/.test(pickerInfo("Object.values(state.matchPresets)")), "guest setup: the ⓘ describes the guest's own copy");
+    win.eval(`state.matchPresets["preset-t10"] = Object.assign({}, state.matchPresets["preset-t10"], { oversLimit: 10 });`);
     win.eval(`ui.presetInfo = null; state.view = "home"; render();`);
   }
 
@@ -3092,6 +3100,15 @@ async function main(){
     assert(/Counted with the Club points/.test(doc.querySelector("#app .leaderboard.mvp").textContent) && doc.querySelector('#app .preset-info-btn[data-kind="points"]') && rows().length === 12, "the MVP table says which points count it (with an ⓘ) and lists everyone");
     doc.querySelector('#app .preset-info-btn[data-kind="points"]').click();
     assert(/15 a wicket/.test(doc.querySelector("#app .preset-info").textContent), "the ⓘ spells the points out");
+    // A club with no points preset of its own counts with the built-in Club.
+    // Its ⓘ has to say that, not show this phone's guest copy, which has the
+    // same id and keeps the numbers it was seeded with (or the guest's edits).
+    win.eval(`state.pointsPresets["points-club"] = Object.assign({}, state.pointsPresets["points-club"], { perWicket: 99 });`);
+    const mvpInfo = pts => win.eval(`ui.statsTab = "mvp"; renderLeaderboards(aggregatePlayerStats(Object.values(state.matchHistory), ${pts}), { points: ${pts}, where: "the club's Presets", matches: Object.values(state.matchHistory), title: "T" })`);
+    const clubInfo = mvpInfo(`clubPointsPreset("club-without-points")`);
+    assert(/preset-info"/.test(clubInfo) && /15 a wicket/.test(clubInfo) && !/99 a wicket/.test(clubInfo), "a club with no points preset: the ⓘ describes the built-in its stats are counted with, not this phone's guest copy");
+    assert(/99 a wicket/.test(mvpInfo(`guestPointsPreset()`)), "guest Stats: the ⓘ describes the guest's own copy");
+    win.eval(`state.pointsPresets["points-club"] = Object.assign({}, state.pointsPresets["points-club"], { perWicket: 15 });`);
     const premierHtml = win.eval(`renderLeaderboards(aggregatePlayerStats(Object.values(state.matchHistory)), { points: null })`);
     assert(!/data-tab="mvp"/.test(premierHtml) && /data-tab="bat"/.test(premierHtml) && !/Pts/.test(premierHtml), "with no points preset (Premier) there's no MVP table, just stats");
 
