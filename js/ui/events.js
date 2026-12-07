@@ -89,6 +89,7 @@ document.addEventListener("click", (e) => {
   else if (action === "opening-pick") setOpeningPick(btn.dataset.name);
   else if (action === "opening-use") useOpeningTyped();
   else if (action === "pick-fielder") pickFielder(btn.dataset.name);
+  else if (action === "add-fielder") addTypedFielder();
   else if (action === "bat-alone") handleBatAlone();
   else if (action === "all-out") handleAllOut();
   else if (action === "bat-alone-instead") askBatAloneInstead(btn.dataset.name);
@@ -579,6 +580,11 @@ document.addEventListener("keydown", (e) => {
     e.preventDefault();
     if (e.target.dataset.pickEnter === "opening-use") useOpeningTyped();
   }
+  // The fielder box is a search: Enter never records (or picks) the typed text.
+  if (e.key === "Enter" && e.target.dataset && "fielderSearch" in e.target.dataset){
+    e.preventDefault();
+    fielderBoxEnter(e.target);
+  }
   // A confirmation's typed box: Enter confirms, once it's ready.
   if (e.key === "Enter" && e.target.dataset && e.target.dataset.confirmField && ui.confirm){
     e.preventDefault();
@@ -618,9 +624,10 @@ document.addEventListener("input", (e) => {
   if (e.target.closest && e.target.closest(".combo")){ updateCombo(e.target, true); return; }
   // Pick sheets: the box filters the one-tap rows under it.
   if (e.target.matches && e.target.matches("[data-pick-filter]")){
-    // Typing a fielder's name drops a tapped row: the last thing done wins.
+    // Searching again drops the picked fielder: the last thing done wins
+    // (Confirm then asks for a pick rather than taking the old one).
     if (e.target.matches("[data-fielder-search]") && ui.wicketFielder){
-      ui.wicketFielder = null;
+      ui.wicketFielder = null; ui.wicketFielderPick = null;
       const box = e.target.closest(".fielder-box");
       box.querySelectorAll(".fielder-row.active").forEach(c => { c.classList.remove("active"); c.removeAttribute("aria-pressed"); });
       const tag = box.querySelector(".fielder-picked"); if (tag) tag.remove();

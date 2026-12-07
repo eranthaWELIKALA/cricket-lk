@@ -2037,9 +2037,17 @@ not a box with a dropdown (`renderFielderPicker`): the fielding side
 (`pickCandidates(…, "fielder")`) under a search box, all shown, left aligned
 like the pick sheets (`.fielder-row`, a bit shorter). A tap sets
 `ui.wicketFielder` (ticked; again clears it; `resetWicketUi` resets it); typing in the
-box drops a tapped row (the delegated `input` listener, DOM only), so
-`handleWicketFielderSubmit` takes `ui.wicketFielder || the typed name`. The box
-is never `required` — the preset's rule is checked on submit.
+box drops a tapped row (the delegated `input` listener, DOM only). **The box
+only searches** (on request: scorers typed part of a name, hit Enter, and "Kus"
+got the catch): `handleWicketFielderSubmit` takes `ui.wicketFielder` only and
+refuses text left in the box with nobody picked; Enter there just blurs it
+(`fielderBoxEnter`; with no rows at all it's Add). Someone not listed comes in
+through the box's **Add** (`addTypedFielder`: a listed name typed in full, or a
+nickname / `#jersey`, is that player; anyone else goes through
+`playerSideConflict` and `confirmUnlisted`, its answer kept in
+`ui.wicketFielderPick` for `registerMatchPlayer`), which picks them; Confirm
+records the wicket. The box is never `required` — the preset's rule is checked
+on submit.
 
 **Name search matches the start of words** everywhere names are filtered as
 you type (pick sheets, the opening list, the fielder rows, `renderNameCombo`,
@@ -2052,7 +2060,7 @@ them — "ku me" finds Kusal Mendis, "sal" doesn't.
 **A typed name that isn't on the side's list asks first.** `confirmUnlisted`
 (sheets.js, shared confirmation sheet) runs after the submit checks and
 before anything is recorded, in `handleOpeningSubmit`, `submitNewBatsman`,
-`submitNewBowler` and `saveNameLater`: a name not in `pickPool(teamKey)` (any
+`submitNewBowler`, `saveNameLater` and the fielder's Add (`addTypedFielder`): a name not in `pickPool(teamKey)` (any
 case) and not already playing for that side in this match is listed ("Add
 players" / "Go back"). A side with no list (a guest with no saved players) never
 asks, nor does a visiting side whose list is only the club roster to lend from
