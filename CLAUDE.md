@@ -1713,7 +1713,14 @@ panel only shows on the view it was opened on; ✕, Esc or the same ⓘ closes i
 The tournament-preset editor's match-preset `<select>` uses the
 `.select-with-info` variant (`presetInfoButtonHtml(kind, null, slot)`), which
 describes whatever is selected and follows the selection. Use
-`presetPickerHtml` for any new preset picker.
+`presetPickerHtml` for any new preset picker. **The panel describes the
+preset its ⓘ was drawn from, not whatever has that id**:
+`presetInfoPanelHtml(slot, shown)` looks in `shown` (the picker's list, the
+leaderboard's `[points]`) before `presetForInfo`'s by-id search, because a
+guest's seeded copy of a built-in keeps the built-in's id and the numbers it
+was seeded with. A club with no presets of its own uses the built-ins, and its
+ⓘ used to show this phone's guest copy instead (old or edited numbers that
+weren't the ones counted). Pass `shown` from any new ⓘ.
 
 `renderMatchPresetsTab()`/`renderTournamentPresetsTab()`'s "BUILT IN"
 badge is informational only (id-matched against `DEFAULT_MATCH_PRESETS`/
