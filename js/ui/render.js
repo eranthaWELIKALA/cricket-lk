@@ -11,10 +11,16 @@ function render(){
   }
   // A "no names" match never pauses for a name: fill the empty slots first.
   if (m && fillAnonymousSlots(m)) save();
+  // The screen state.view names is the one on show: no match, or a match in
+  // progress the scorer has stepped away from (☰ → Home, a tournament...).
+  // The loaders below go by this, not by "no match": while away, a club
+  // tournament's dashboard (or Home after a reload) used to spin until the
+  // match ended. Result shows over any view, so it doesn't count.
+  const viewShown = !m || (m.status !== "complete" && !!ui.awayFromMatch);
   // Home's club switcher needs ui.myClubs; fetch it once, lazily, rather
   // than on every screen -- guarded so a pending fetch never re-fires.
   // (A tournament's public page needs it too: a member gets a way into the club's own dashboard.)
-  if (!m && (state.view === "home" || state.view === "myClubs" || state.view === "publicTournament") && session && ui.myClubs === null && !ui.myClubsLoading){
+  if (viewShown && (state.view === "home" || state.view === "myClubs" || state.view === "publicTournament") && session && ui.myClubs === null && !ui.myClubsLoading){
     ui.myClubsLoading = true;
     fetchMyClubs().then(() => { ui.myClubsLoading = false; render(); });
   }
@@ -60,14 +66,14 @@ function render(){
   // viewTournamentId, and if there's still nothing to show, fall back to a
   // screen that can render instead of an endless spinner.
   const CLUB_VIEWS = ["clubPlayers", "clubPresets", "clubStats", "clubAdmins", "clubTournamentSetup", "clubTournamentDashboard"];
-  if (!m && CLUB_VIEWS.includes(state.view)){
+  if (viewShown && CLUB_VIEWS.includes(state.view)){
     if (!ui.currentClubId) ui.currentClubId = state.viewClubId || state.activeClubId;
     if (state.view === "clubTournamentDashboard" && !ui.currentTournamentId) ui.currentTournamentId = state.viewTournamentId;
     if (!ui.currentClubId || (state.view === "clubTournamentDashboard" && !ui.currentTournamentId)) state.view = "home";
   }
   // A club the user only plays for (supabase/020) is read only: no setup or
   // Presets screens, even by a link or a reload.
-  if (!m && ["clubPresets", "clubTournamentSetup", "matchSetup"].includes(state.view) && ui.currentClubId
+  if (viewShown && ["clubPresets", "clubTournamentSetup", "matchSetup"].includes(state.view) && ui.currentClubId
       && (state.view !== "matchSetup" || ui.clubMatchSetupType) && !clubCanEdit(ui.currentClubId)){
     state.view = "home"; save();
   }
@@ -75,13 +81,13 @@ function render(){
   // screen was open before (or a link said): its back bar, Start match, Enter
   // result, roster and presets all follow the tournament once it's loaded.
   const ct = ui.clubTournament;
-  if (!m && ct && ct.id === ui.currentTournamentId && ct.organizer_club_id && ui.currentClubId !== ct.organizer_club_id
+  if (viewShown && ct && ct.id === ui.currentTournamentId && ct.organizer_club_id && ui.currentClubId !== ct.organizer_club_id
       && (state.view === "clubTournamentDashboard" || (state.view === "matchSetup" && ui.clubMatchSetupType === "tournament"))){
     ui.currentClubId = ct.organizer_club_id;
   }
   // Club screens read the user's role in the club (clubCanEdit) from
   // ui.myClubs, so a reload straight onto one loads it too.
-  if (!m && CLUB_VIEWS.includes(state.view) && session && ui.myClubs === null && !ui.myClubsLoading){
+  if (viewShown && CLUB_VIEWS.includes(state.view) && session && ui.myClubs === null && !ui.myClubsLoading){
     ui.myClubsLoading = true;
     fetchMyClubs().then(() => { ui.myClubsLoading = false; render(); });
   }
@@ -97,10 +103,12 @@ function render(){
   // club setup screen. ui.clubRosterLoading marks the one fetch in flight (so
   // a re-render never fires a second) and is cleared when it lands, so a club
   // whose data was dropped (ui.club = null) is loaded again.
+  // A club match's own club comes first, away or not: its pick sheets read
+  // ui.club's roster the moment the scorer resumes.
   const wantClubId = m && m.clubId ? m.clubId
-    : (!m && state.view === "home" && state.activeClubId && (ui.myClubs || []).some(c => c.id === state.activeClubId)) ? state.activeClubId
-    : (!m && (state.view === "matchSetup" || state.view === "clubTournamentSetup") && ui.currentClubId && (state.view !== "matchSetup" || ui.clubMatchSetupType)) ? ui.currentClubId
-    : (!m && ["clubPlayers", "clubPresets", "clubStats", "clubAdmins", "clubTournamentDashboard"].includes(state.view) && ui.currentClubId) ? ui.currentClubId
+    : (viewShown && state.view === "home" && state.activeClubId && (ui.myClubs || []).some(c => c.id === state.activeClubId)) ? state.activeClubId
+    : (viewShown && (state.view === "matchSetup" || state.view === "clubTournamentSetup") && ui.currentClubId && (state.view !== "matchSetup" || ui.clubMatchSetupType)) ? ui.currentClubId
+    : (viewShown && ["clubPlayers", "clubPresets", "clubStats", "clubAdmins", "clubTournamentDashboard"].includes(state.view) && ui.currentClubId) ? ui.currentClubId
     : null;
   if (wantClubId && supabaseClient && session && (!ui.club || ui.club.id !== wantClubId) && ui.clubRosterLoading !== wantClubId){
     ui.clubRosterLoading = wantClubId;
@@ -109,10 +117,11 @@ function render(){
       render();
     });
   }
-  // Same for a club tournament's dashboard (reached after a reload or by back,
-  // not through open-club-tournament). A tournament that can't be found (or
-  // isn't cached while offline) goes back to the club rather than spinning.
-  const wantTournamentId = !m && (state.view === "clubTournamentDashboard" || (state.view === "matchSetup" && ui.clubMatchSetupType === "tournament")) ? ui.currentTournamentId : null;
+  // Same for a club tournament's dashboard (open-club-tournament, a reload,
+  // back, a link), with a match in progress too while the scorer is away from
+  // it. A tournament that can't be found (or isn't cached while offline) goes
+  // back to the club rather than spinning.
+  const wantTournamentId = viewShown && (state.view === "clubTournamentDashboard" || (state.view === "matchSetup" && ui.clubMatchSetupType === "tournament")) ? ui.currentTournamentId : null;
   if (wantTournamentId && supabaseClient && session && (!ui.clubTournament || ui.clubTournament.id !== wantTournamentId) && ui.clubTournamentLoading !== wantTournamentId){
     ui.clubTournamentLoading = wantTournamentId;
     fetchClubTournamentDetail(wantTournamentId).then(() => {

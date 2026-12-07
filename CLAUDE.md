@@ -1097,6 +1097,12 @@ forfeit/match options), the ⋯ match-options icon is hidden, and match creation
 `state.match`. Result (`status === "complete"`) is unchanged: it still
 has no menu and exits only through its own "New match"/"Back to…" button.
 If you add another path that calls `createMatch`, guard it the same way.
+While away, the screen on show still loads its data: `render()`'s lazy
+loaders (clubs, a club's data, a club tournament) go by `viewShown` (no
+match, or one in progress the scorer is away from), never by "no match" —
+that guard left a club tournament's dashboard spinning until the match
+ended. A club match's own club stays the one in `ui.club` (its roster is
+what the pick sheets read on resume).
 
 ## Share & export
 
