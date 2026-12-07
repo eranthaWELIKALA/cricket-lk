@@ -962,17 +962,25 @@ function maybeArchiveCompletedMatch(match){
 /* Resets everything the wicket sheet keeps between taps (incl. the extra a
    wicket off a wide / no-ball came from). */
 function resetWicketUi(){
-  ui.wicketFlow = null; ui.wicketExtra = null; ui.runoutRuns = 0; ui.runoutEnd = "striker"; ui.runoutAt = null; ui.wicketFielder = null;
+  ui.wicketFlow = null; ui.wicketExtra = null; ui.runoutRuns = 0; ui.runoutEnd = "striker"; ui.runoutAt = null; ui.wicketFielder = null; ui.wicketFielderPick = null;
 }
 /* The catch / run-out taker (the keeper, for a stumping): the fielding side
    as one-tap rows under a search box, all shown at once -- tap one
-   (ui.wicketFielder, ticked), tap it again to clear it. The box narrows the chips; a name typed there that
-   isn't listed is used as it is (typing drops a tapped row, so the last thing
-   done wins). The search box is never `required` (a tapped row leaves it
-   empty): the submit handler checks the preset's rule. */
+   (ui.wicketFielder, ticked), tap it again to clear it. The box only
+   searches: what's typed there is never the fielder by itself (scorers typed
+   part of a name, pressed Enter, and "Kus" was credited with the catch).
+   Enter puts the keyboard away so a row can be tapped; someone who isn't
+   listed comes in through the box's Add button (addTypedFielder), which asks
+   like every other typed name (confirmUnlisted). Typing drops a tapped row.
+   The box is never `required`: the submit handler checks the preset's rule. */
+function fielderChoices(match, inn){
+  return {
+    names: pickCandidates(match, pickPool(inn.bowlingTeam), "fielder"),
+    others: pickCandidates(match, pickPoolOthers(inn.bowlingTeam), "fielder")   // a sub fielder, say
+  };
+}
 function renderFielderPicker(match, inn, { isCaught, isStumped, required }){
-  const names = pickCandidates(match, pickPool(inn.bowlingTeam), "fielder");
-  const others = pickCandidates(match, pickPoolOthers(inn.bowlingTeam), "fielder");   // a sub fielder, say
+  const { names, others } = fielderChoices(match, inn);
   const picked = ui.wicketFielder || "";
   return `
     <div class="fielder-box">
@@ -982,9 +990,10 @@ function renderFielderPicker(match, inn, { isCaught, isStumped, required }){
         ${picked ? `<span class="fielder-picked">${escapeHtml(liveName(picked))}</span>` : ""}
       </div>
       <div class="pick-search fielder-search">
-        <input id="wicket-fielder" name="fielder" maxlength="24" placeholder="${names.length || others.length ? "Search, or type a name" : "Type a name"}" data-pick-filter data-fielder-search autocomplete="off" autocapitalize="words" enterkeyhint="done">
+        <input id="wicket-fielder" name="fielder" maxlength="24" placeholder="${names.length || others.length ? "Search, or type a new name" : "Type a name"}" data-pick-filter data-fielder-search autocomplete="off" autocapitalize="words" enterkeyhint="done">
+        <button type="button" data-action="add-fielder" class="primary">Add</button>
       </div>
-      <p class="hint pick-none" hidden>No match: Confirm uses this name.</p>
+      <p class="hint pick-none" hidden>Not on the list? Tap Add.</p>
       ${names.length ? `<div class="bowler-pick-list fielder-list">${names.map(n => pickRowHtml(n, "pick-fielder", null, n === picked, "bowler-pick-row fielder-row")).join("")}</div>` : ""}
       ${others.length ? `<div class="section-label">${othersSectionLabel(inn.bowlingTeam)}</div><div class="bowler-pick-list fielder-list">${others.map(n => pickRowHtml(n, "pick-fielder", null, n === picked, "bowler-pick-row fielder-row")).join("")}</div>` : ""}
     </div>`;
@@ -992,9 +1001,48 @@ function renderFielderPicker(match, inn, { isCaught, isStumped, required }){
 function pickFielder(name){
   if (!ui.wicketFlow || !name) return;
   ui.wicketFielder = ui.wicketFielder === name ? null : name;
+  ui.wicketFielderPick = null;
   const box = document.getElementById("wicket-fielder");
   if (box) box.value = "";   // the whole list again, with the pick ticked
   render();
+}
+/* The fielder box's Add (and Enter, when there's no list to pick from): the
+   typed name becomes the picked fielder -- a listed player typed in full (or
+   by nickname / #jersey) is just that player; anyone else is checked for the
+   side and asked about first (confirmUnlisted: "Add X?" / "Which X?"), as on
+   the pick sheets. Confirm then records the wicket. */
+function addTypedFielder(){
+  const m = state.match;
+  const form = document.getElementById("wicket-fielder-form");
+  const box = document.getElementById("wicket-fielder");
+  if (!m || !ui.wicketFlow || !form || !box) return;
+  const name = resolveTypedName(box.value);
+  if (!name){ box.focus(); return; }
+  const inn = currentInnings(m);
+  const { names, others } = fielderChoices(m, inn);
+  const listed = [...names, ...others].find(n => n.toLowerCase() === name.toLowerCase());
+  const take = (who, pick) => {
+    ui.wicketFielder = who; ui.wicketFielderPick = pick || null;
+    const b = document.getElementById("wicket-fielder");
+    if (b) b.value = "";   // the whole list again
+    render();
+  };
+  if (listed){ take(listed); return; }
+  if (isUnnamedPlayer(name)){ showFormError(form, "That name is kept for unnamed players."); return; }
+  const sideConflict = playerSideConflict(m, name, inn.bowlingTeam);
+  if (sideConflict){ showFormError(form, sideConflict); return; }
+  confirmUnlisted(m, [{ name, teamKey: inn.bowlingTeam }], picks => {
+    if (!ui.wicketFlow || state.match !== m) return;   // the sheet closed meanwhile
+    take(name, picks[name.toLowerCase()]);
+  });
+}
+/* Enter in the fielder box: never the typed text. With players listed it just
+   puts the keyboard away (the rows are what's picked); with nobody listed
+   there's nothing to search, so it's Add. */
+function fielderBoxEnter(box){
+  const sheet = box.closest(".fielder-box");
+  if (sheet && sheet.querySelector(".fielder-row")) box.blur();
+  else addTypedFielder();
 }
 function confirmWicket(type){
   const inn = currentInnings(state.match);
@@ -1012,8 +1060,15 @@ function confirmWicket(type){
 function handleWicketFielderSubmit(e){
   e.preventDefault();
   const f = new FormData(e.target);
-  // a tapped chip, else whatever was typed in the box
-  const fielder = ui.wicketFielder || resolveTypedName(f.get("fielder"));
+  // Only a picked player (a tapped row, or one added with Add): the box is a
+  // search, so text left in it with nobody picked is a half-finished search
+  // (or a name not added yet), never the fielder.
+  const fielder = ui.wicketFielder || null;
+  const pick = ui.wicketFielderPick || undefined;
+  const typed = (f.get("fielder") || "").trim();
+  if (!fielder && typed){
+    showFormError(e.target, `Pick the ${ui.wicketFlow === "stumped" ? "keeper" : "fielder"} from the list, or tap Add if they're not on it.`); return;
+  }
   const match = state.match;
   if (fielder){
     const sideConflict = playerSideConflict(match, fielder, currentInnings(match).bowlingTeam);
@@ -1024,7 +1079,7 @@ function handleWicketFielderSubmit(e){
     pushSnapshot();
     const inn = currentInnings(match);
     recordBall(inn, { kind: "wicket", wicketType: "runout", runs: ui.runoutRuns, endComingIn: ui.runoutEnd, outEnd: ui.runoutAt || ui.runoutEnd, fielder: fielder || undefined, extra: ui.wicketExtra || undefined });
-    if (fielder) registerMatchPlayer(fielder, inn.bowlingTeam);
+    if (fielder) registerMatchPlayer(fielder, inn.bowlingTeam, pick);
     afterBall(match);
     maybeArchiveCompletedMatch(match);
     SFX.wicket(); liveMoment = wicketMoment(inn);
@@ -1037,7 +1092,7 @@ function handleWicketFielderSubmit(e){
     if (!wicketTypesFor(inn.freeHit, ui.wicketExtra || undefined).includes(type)) return;
     pushSnapshot();
     recordBall(inn, { kind: "wicket", wicketType: type, fielder: fielder || undefined, extra: ui.wicketExtra || undefined });
-    if (fielder) registerMatchPlayer(fielder, inn.bowlingTeam);
+    if (fielder) registerMatchPlayer(fielder, inn.bowlingTeam, pick);
     afterBall(match);
     maybeArchiveCompletedMatch(match);
     SFX.wicket(); liveMoment = wicketMoment(inn);

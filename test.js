@@ -2378,6 +2378,9 @@ async function main(){
     doc.querySelector('#modal-root [data-action="pick-wicket"][data-type="stumped"]').click();
     assert(inn().wickets === 0 && /KEEPER/.test(doc.querySelector("#modal-root .fielder-box").textContent), "Stumped asks for the keeper (optional) before it's recorded");
     doc.getElementById("wicket-fielder").value = "Keeper K";
+    doc.querySelector('#modal-root [data-action="add-fielder"]').click();   // not on the list: added with Add ("Add Keeper K?" if there is a list)
+    if (win.eval("!!ui.confirm")) win.eval("runConfirm()");
+    assert(win.eval("ui.wicketFielder") === "Keeper K" && inn().wickets === 0, "Add makes the typed keeper the pick; nothing is recorded until Confirm");
     doc.getElementById("wicket-fielder-form").dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
     assert(inn().extras.wides === 1 && inn().wickets === 1 && inn().legalBalls === 0 && !doc.querySelector("#modal-root .extra-runs-modal") && doc.querySelector("#modal-root form#new-batsman-form"), "stumped off a wide is recorded; the next sheet asks for the new batter");
     assert(/^st Keeper K b /.test(inn().batting.stats.Kusal.howOut || inn().batting.stats.Pathum.howOut) && inn().fielding.stats["Keeper K"].stumpings === 1, "the keeper is credited with the stumping (st Keeper b Bowler)");
@@ -3512,7 +3515,35 @@ async function main(){
     const fbox = doc.getElementById("wicket-fielder");
     fbox.value = "B"; fbox.dispatchEvent(new win.Event("input", { bubbles: true }));
     assert(!doc.querySelector("#modal-root .fielder-row.active") && win.eval("ui.wicketFielder") === null, "typing drops the tapped row");
-    fbox.value = "";
+    // The box only searches: part of a name and Enter never credits "B" with the catch.
+    fbox.focus();
+    const enter = new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true });
+    fbox.dispatchEvent(enter);
+    assert(enter.defaultPrevented && live().wickets === 0 && win.eval("ui.wicketFielder") === null && doc.activeElement !== fbox,
+      "Enter in the fielder box submits nothing and picks nothing: it puts the keyboard away so a row can be tapped");
+    doc.getElementById("wicket-fielder-form").dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    assert(live().wickets === 0 && /Pick the fielder from the list, or tap Add/.test(doc.querySelector("#modal-root .form-error").textContent),
+      "Confirm with only a search in the box is refused, not recorded as a fielder called 'B'");
+    // Add: a listed player typed in full (any case) is just that player.
+    fbox.value = "b3"; fbox.dispatchEvent(new win.Event("input", { bubbles: true }));
+    doc.querySelector('#modal-root [data-action="add-fielder"]').click();
+    assert(win.eval("ui.wicketFielder") === "B3" && !win.eval("ui.confirm") && doc.querySelector('#modal-root .fielder-row.active[data-name="B3"]')
+      && doc.getElementById("wicket-fielder").value === "", "Add with a listed player's full name picks that player, no question asked");
+    // Someone who isn't listed is asked about first, like any typed name; Go back leaves nobody picked.
+    const fbox2 = () => doc.getElementById("wicket-fielder");
+    fbox2().value = "Sub Fielder"; fbox2().dispatchEvent(new win.Event("input", { bubbles: true }));
+    doc.querySelector('#modal-root [data-action="add-fielder"]').click();
+    assert(/Add Sub Fielder\?/.test((doc.getElementById("confirm-root") || {}).textContent || "") && win.eval("ui.wicketFielder") === null && live().wickets === 0,
+      "Add with a name that isn't listed asks 'Add Sub Fielder?' before it's used");
+    win.eval("cancelConfirm()");
+    assert(win.eval("ui.wicketFielder") === null && live().wickets === 0, "...Go back: nobody picked, nothing recorded");
+    doc.querySelector('#modal-root [data-action="add-fielder"]').click();
+    win.eval("runConfirm()");
+    assert(win.eval("ui.wicketFielder") === "Sub Fielder" && /Sub Fielder/.test(doc.querySelector("#modal-root .fielder-picked").textContent) && live().wickets === 0,
+      "...Add player: they're the picked fielder, shown in the box's head; Confirm still records the wicket");
+    const fbox3 = doc.getElementById("wicket-fielder");
+    fbox3.value = ""; fbox3.dispatchEvent(new win.Event("input", { bubbles: true }));
+    assert(win.eval("ui.wicketFielder") === null, "searching again drops the added fielder too");
     doc.querySelector('#modal-root .fielder-row[data-name="B2"]').click();
     doc.getElementById("wicket-fielder-form").dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
     assert(live().wickets === 1 && live().batting.stats.A1.howOut === "c B2 b B1" && live().fielding.stats.B2.catches === 1, "Confirm credits the tapped fielder");
