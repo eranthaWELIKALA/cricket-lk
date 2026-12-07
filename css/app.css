@@ -375,6 +375,7 @@ button.primary.danger-confirm{background:var(--wicket);color:var(--bg);border-co
 .combo-opt .combo-nick::before{content:"“";} .combo-opt .combo-nick::after{content:"”";}
 .combo-opt .combo-jersey{float:right;color:var(--muted);font-size:.78rem;font-weight:700;font-variant-numeric:tabular-nums;}
 .combo-opt:active{background:var(--panel-2);}
+.combo-opt.combo-add{color:var(--accent-2);font-weight:800;}
 .bowler-pick-row{
   height:52px;width:100%;background:var(--panel-2);border:2px solid var(--line-strong);border-radius:var(--radius-sm);
   display:flex;align-items:center;gap:10px;padding:0 12px;box-shadow:var(--shadow-card);color:var(--text);box-sizing:border-box;

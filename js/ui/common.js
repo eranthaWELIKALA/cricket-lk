@@ -192,9 +192,15 @@ function lendOnlySide(match, teamKey){
    fills the input (the form's own button still submits, so every check in
    the submit handlers applies). DOM-only -- see the focusin/focusout/input
    listeners and the "combo-pick" click action; nothing here re-renders.
-   `label` is trusted HTML (callers escape names); `names` are escaped here. */
-function renderNameCombo(label, inputAttrs, names){
-  const input = `<input ${inputAttrs} autocomplete="off" autocapitalize="words">`;
+   `label` is trusted HTML (callers escape names); `names` are escaped here.
+   `opts.strictTeam` ("A"/"B", the side the name plays for): a pick-or-add box
+   (the fielder in Edit ball and Catch up) -- typed text is only a search, the
+   list ends with "+ Add “…”" for someone who isn't on it (comboAddTyped asks
+   like every other typed name), Enter never submits the form, and its form's
+   submit checks the name with fielderNameOk. */
+function renderNameCombo(label, inputAttrs, names, opts){
+  const strict = opts && opts.strictTeam;
+  const input = `<input ${inputAttrs}${strict ? ` data-strict-team="${strict}"` : ""} autocomplete="off" autocapitalize="words">`;
   return `
     <div class="combo">
       ${label ? `<label>${label}${input}</label>` : input}
@@ -207,9 +213,22 @@ function renderNameCombo(label, inputAttrs, names){
           const search = nameSearchKey(n, nick, jersey);
           return `<button type="button" class="combo-opt" role="option" data-action="combo-pick" data-name="${escapeHtml(n)}" data-search="${escapeHtml(search)}">${escapeHtml(n)}${nick ? ` <span class="combo-nick">${escapeHtml(nick)}</span>` : ""}${jersey ? `<span class="combo-jersey">${jersey}</span>` : ""}</button>`;
         }).join("")}
+        ${strict ? `<button type="button" class="combo-opt combo-add" data-action="combo-add" hidden>+ Add “<span class="combo-add-name"></span>”</button>` : ""}
       </div>
     </div>`;
 }
+/* A fielder typed in a pick-or-add box (Edit ball, Catch up) has to be
+   someone: a name the side's list offers, someone already playing for that
+   side in this match (a ball's recorded fielder, a bowler), or a name added
+   with the box's Add (`added`) -- never a half-typed search ("Kus"). */
+function fielderNameOk(match, teamKey, name, added){
+  const key = (name || "").trim().toLowerCase();
+  if (!key) return true;
+  if ((added || []).some(n => (n || "").toLowerCase() === key)) return true;
+  if (pickPoolAll(teamKey).some(n => n.toLowerCase() === key)) return true;
+  return playerTeamInMatch(match, name) === teamKey;
+}
+const FIELDER_PICK_ERROR = "Pick the fielder from the list, or tap + Add if they're not on it.";
 /* The roster row behind a name in the current club match/setup (nickname,
    jersey), or null -- guest-mode players have neither. */
 // Each entry under its label in a match ("Name (2)" for a second player of a name).
@@ -255,11 +274,21 @@ function updateCombo(input, open){
     .filter(other => other !== input && other.value.trim() && (other.dataset.comboGroup || "") === group)
     .map(other => resolveTypedName(other.value).toLowerCase()) : []);
   let shown = 0;
-  list.querySelectorAll(".combo-opt").forEach(o => {
+  const opts = [...list.querySelectorAll(".combo-opt:not(.combo-add)")];
+  opts.forEach(o => {
     const hit = !taken.has(o.dataset.name.toLowerCase()) && nameSearchHit(o.dataset.search || nameSearchKey(o.dataset.name), q);
     o.hidden = !hit;
     if (hit) shown++;
   });
+  // A pick-or-add box: "+ Add “…”" for a typed name that isn't one of its options.
+  const add = list.querySelector(".combo-add");
+  if (add){
+    const typed = input.value.trim();
+    const key = typed ? resolveTypedName(typed).toLowerCase() : "";
+    add.hidden = !typed || opts.some(o => o.dataset.name.toLowerCase() === key);
+    add.querySelector(".combo-add-name").textContent = typed;
+    if (!add.hidden) shown++;
+  }
   list.hidden = !open || shown === 0;
 }
 function renderTeamsDatalist(){

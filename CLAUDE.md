@@ -2085,6 +2085,15 @@ fills the input — the form's own button still submits, so every check in
 `handleOpeningSubmit`/`submitNewBatsman`/`submitNewBowler`/
 `handleWicketFielderSubmit` applies. A name already typed or picked in
 another combo of the same form isn't offered (`updateCombo`).
+**The fielder in Edit ball and Catch up is a pick-or-add box**
+(`renderNameCombo(…, { strictTeam })`, like the wicket sheet's fielder): typed
+text is only a search, Enter never submits (the list stays open; with no
+options it's Add), the list ends with **+ Add “…”** (`comboAddTyped`: side
+check, `confirmUnlisted`, then `ballEditFielderAdded` / `catchUpFielderAdded`
+keep the name and the answer in the draft for `registerMatchPlayer`), and Save /
+the review refuse a fielder `fielderNameOk` doesn't know (not on the list, not
+already playing for that side in this match, not added). Other combos still
+take typed text.
 All DOM-only, never `render()`. Options
 come from `pickPoolAll(teamKey)` (the side's squad, then everyone else on the
 club roster / guest list, `pickPoolOthers`; with no squad just that list; for a
