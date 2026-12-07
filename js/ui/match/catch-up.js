@@ -8,7 +8,8 @@
    ui.catchUp = { rev, draft } -- `draft` is the form as plain strings, read
    back from the DOM before every add/remove row (catchUpEdit), and `rev`
    is the sheet's modalKey, so background re-renders leave typed input
-   alone and only our own edits rebuild it. Opened from ⋯ Match options and
+   alone and only our own edits rebuild it (`added` / `picks`: fielders
+   added with a fielder box's + Add, catchUpFielderAdded). Opened from ⋯ Match options and
    from the opening sheet ("Already under way?"); applying it goes through
    the shared confirmation sheet, and Undo walks it back. */
 function catchUpDraftFrom(match){
@@ -112,6 +113,17 @@ function catchUpAddRow(kind){
     }
   });
 }
+/* A dismissal's fielder box "+ Add" (comboAddTyped): someone who isn't on the
+   list, asked about and now that row's fielder. `added` lets the name through
+   the review (fielderNameOk); `picks` (which player, or someone new) go to
+   registerMatchPlayer when the score is updated. */
+function catchUpFielderAdded(field, name, pick){
+  if (!ui.catchUp) return;
+  const i = parseInt(String(field).replace("bat_fielder_", ""), 10);
+  ui.catchUp.added = [...(ui.catchUp.added || []), name];
+  ui.catchUp.picks = Object.assign({}, ui.catchUp.picks, { [name.toLowerCase()]: pick || null });
+  catchUpEdit(d => { if (d.batters[i]) d.batters[i].fielder = name; });
+}
 function catchUpRemoveRow(kind, i){
   catchUpEdit(d => {
     const list = kind === "bowl" ? d.bowlers : d.batters;
@@ -127,8 +139,8 @@ function renderCatchUpModal(match){
   const field = (label, name, value, extra) => `<label class="cu-field"><span>${label}</span><input name="${name}" value="${esc(value)}" inputmode="numeric" autocomplete="off" ${extra || ""}></label>`;
   const batPool = pickCandidates(match, pickPoolAll(inn.battingTeam), "batter");
   const fieldPool = [...new Set([...inn.bowling.order, ...pickCandidates(match, pickPoolAll(inn.bowlingTeam), "fielder")])];
-  const combo = (name, value, placeholder, pool, group) =>
-    renderNameCombo("", `name="${name}" value="${esc(value)}" maxlength="24" placeholder="${placeholder}" data-combo-group="${group}"`, pool);
+  const combo = (name, value, placeholder, pool, group, opts) =>
+    renderNameCombo("", `name="${name}" value="${esc(value)}" maxlength="24" placeholder="${placeholder}" data-combo-group="${group}"`, pool, opts);
   const doneOut = inn.batting.order.filter(n => inn.batting.stats[n].out);
   const HOW = [["", "How out?"], ["bowled", "Bowled"], ["caught", "Caught"], ["lbw", "LBW"], ["stumped", "Stumped"], ["hitwicket", "Hit wicket"], ["runout", "Run out"]];
   const opts = (list, cur) => list.map(([v, l]) => `<option value="${v}" ${v === cur ? "selected" : ""}>${l}</option>`).join("");
@@ -148,7 +160,7 @@ function renderCatchUpModal(match){
       <div class="cu-out">
         <select name="bat_how_${i}" class="cu-how" aria-label="How out">${opts(HOW, b.wicketType || "")}</select>
         <div class="cu-bowler">${combo(`bat_bowler_${i}`, b.bowler || "", "Bowler", fieldPool, "none")}</div>
-        <div class="cu-fielder">${combo(`bat_fielder_${i}`, b.fielder || "", `Fielder${match.requireFielderOnCatch || match.requireFielderOnRunout ? "" : " (optional)"}`, fieldPool, "none")}</div>
+        <div class="cu-fielder">${combo(`bat_fielder_${i}`, b.fielder || "", `Fielder${match.requireFielderOnCatch || match.requireFielderOnRunout ? "" : " (optional)"}`, fieldPool, "none", { strictTeam: inn.bowlingTeam })}</div>
       </div>
     </div>`;
   const bowlRow = (b, i) => `
@@ -217,7 +229,12 @@ function handleCatchUpSubmit(e){
   const draft = readCatchUpDraft(form);
   ui.catchUp.draft = draft;
   const data = catchUpDataFrom(draft, m);
-  const err = catchUpError(m, data);
+  // A dismissal's fielder box is a search: a name off its list (or added with
+  // + Add), never a half-typed one.
+  const fieldTeam = currentInnings(m).bowlingTeam;
+  const badFielder = m.anonymous ? null : data.batters.find(b => b.status === "out" && WICKET_FIELDER_TYPES.includes(b.wicketType)
+    && b.fielder && !fielderNameOk(m, fieldTeam, b.fielder, ui.catchUp.added));
+  const err = catchUpError(m, data) || (badFielder ? `${badFielder.name ? `${badFielder.name}'s fielder: ` : ""}${FIELDER_PICK_ERROR}` : null);
   if (err){
     showFormError(form, err);
     const box = form.querySelector(".form-error");
@@ -266,6 +283,7 @@ function applyCatchUpNow(data){
   const m = state.match;
   if (!m || catchUpError(m, data)) return { error: "The score changed meanwhile. Check the form again." };
   const inn = currentInnings(m);
+  const picks = (ui.catchUp && ui.catchUp.picks) || {};   // fielders added with + Add
   pushSnapshot();
   applyCatchUp(m, data);
   if (!m.anonymous){
@@ -274,7 +292,7 @@ function applyCatchUpNow(data){
       registerMatchPlayer(b.name, inn.battingTeam);
       if (b.status === "out"){ if (b.wicketType !== "runout") fieldSide.push(b.bowler); if (WICKET_FIELDER_TYPES.includes(b.wicketType)) fieldSide.push(b.fielder); }
     });
-    fieldSide.filter(n => n && n.trim()).forEach(n => registerMatchPlayer(n, inn.bowlingTeam));
+    fieldSide.filter(n => n && n.trim()).forEach(n => registerMatchPlayer(n, inn.bowlingTeam, picks[n.toLowerCase()] || undefined));
   }
   maybeArchiveCompletedMatch(m);
   ui.catchUp = null; ui.pickDismissed = null;

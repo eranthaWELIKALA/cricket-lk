@@ -90,6 +90,7 @@ document.addEventListener("click", (e) => {
   else if (action === "opening-use") useOpeningTyped();
   else if (action === "pick-fielder") pickFielder(btn.dataset.name);
   else if (action === "add-fielder") addTypedFielder();
+  else if (action === "combo-add") comboAddTyped(btn);
   else if (action === "bat-alone") handleBatAlone();
   else if (action === "all-out") handleAllOut();
   else if (action === "bat-alone-instead") askBatAloneInstead(btn.dataset.name);
@@ -584,6 +585,15 @@ document.addEventListener("keydown", (e) => {
   if (e.key === "Enter" && e.target.dataset && "fielderSearch" in e.target.dataset){
     e.preventDefault();
     fielderBoxEnter(e.target);
+  }
+  // A pick-or-add box (the fielder in Edit ball / Catch up): Enter never submits
+  // the typed text; its list stays open to pick from (with nobody listed, it's + Add).
+  if (e.key === "Enter" && e.target.dataset && e.target.dataset.strictTeam){
+    e.preventDefault();
+    const combo = e.target.closest(".combo");
+    const add = combo && combo.querySelector(".combo-add");
+    if (add && !combo.querySelector(".combo-opt:not(.combo-add)")) comboAddTyped(add);
+    else updateCombo(e.target, true);
   }
   // A confirmation's typed box: Enter confirms, once it's ready.
   if (e.key === "Enter" && e.target.dataset && e.target.dataset.confirmField && ui.confirm){

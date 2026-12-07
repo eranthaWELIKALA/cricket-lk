@@ -1036,6 +1036,37 @@ function addTypedFielder(){
     take(name, picks[name.toLowerCase()]);
   });
 }
+/* "+ Add “…”" in a pick-or-add box (renderNameCombo's strictTeam: the
+   fielder in Edit ball and Catch up): the typed name, checked for the side
+   and asked about like every other typed name (confirmUnlisted), then handed
+   to its sheet, which keeps it in its draft as added (fielderNameOk lets it
+   through) along with the answer for registerMatchPlayer. */
+function comboAddTyped(btn){
+  const combo = btn.closest(".combo"), input = combo && combo.querySelector("input[data-strict-team]");
+  const form = input && input.closest("form");
+  const m = state.match;
+  if (!m || !input || !form) return;
+  const name = resolveTypedName(input.value);
+  if (!name){ input.focus(); return; }
+  const team = input.dataset.strictTeam, field = input.name, formId = form.getAttribute("id");
+  // Edit ball keeps its typed boxes (and its error) in the draft: read them
+  // first, since its error and the question both re-render.
+  const be = formId === "ball-edit-form" ? ui.ballEdit : null;
+  if (be) readBallEditFielder(be);
+  const fail = msg => { if (be){ be.error = msg; render(); } else showFormError(form, msg); };
+  if (isUnnamedPlayer(name)){ fail("That name is kept for unnamed players."); return; }
+  const conflict = playerSideConflict(m, name, team);
+  if (conflict){ fail(conflict); return; }
+  if (be) be.error = null; else showFormError(form, "");
+  combo.querySelector(".combo-list").hidden = true;
+  input.blur();
+  confirmUnlisted(m, [{ name, teamKey: team }], picks => {
+    if (state.match !== m) return;
+    const pick = picks[name.toLowerCase()];
+    if (formId === "ball-edit-form") ballEditFielderAdded(name, pick);
+    else if (formId === "catch-up-form") catchUpFielderAdded(field, name, pick);
+  });
+}
 /* Enter in the fielder box: never the typed text. With players listed it just
    puts the keyboard away (the rows are what's picked); with nobody listed
    there's nothing to search, so it's Add. */

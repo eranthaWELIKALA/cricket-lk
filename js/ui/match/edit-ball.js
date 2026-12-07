@@ -165,6 +165,16 @@ function readBallEditFielder(be){
   const bowler = document.querySelector('#ball-edit-form input[name="bowlerName"]');
   if (bowler) be.d.bowlerTyped = bowler.value;
 }
+/* The fielder box's "+ Add" (comboAddTyped): someone who isn't on the list,
+   asked about and now the fielder; fielderNameOk lets this name through at
+   Save, and the answer (which player, or someone new) goes to
+   registerMatchPlayer once the change is saved. */
+function ballEditFielderAdded(name, pick){
+  const be = ui.ballEdit;
+  if (!be) return;
+  be.d.fielder = name; be.d.fielderAdded = name; be.d.fielderPick = pick || null; be.error = null;
+  render();
+}
 
 /* Who faced the ball and who bowled its over, as replayMatch changes:
    { swapEnds, bowler } (only what the draft changes; edit mode only). */
@@ -256,6 +266,8 @@ function ballEditToEvent(match, be, preview){
     if (fielder){
       const conflict = playerSideConflict(match, fielder, inn.bowlingTeam);
       if (conflict) return { error: conflict };
+      // The box is a search: a name off its list (or added with + Add), never a half-typed one.
+      if (!fielderNameOk(match, inn.bowlingTeam, fielder, [d.fielderAdded])) return { error: FIELDER_PICK_ERROR };
       ev.fielder = fielder;
     }
   }
@@ -344,6 +356,8 @@ function askBallEditConfirm(m, res, ev){
   const newEv = be.mode === "edit" ? ballEditEvent(nm, be.inn, be.seq) : null;
   const pk = ballEditPlayers(m, be);
   const inn = m.innings[be.inn];
+  // A fielder added with "+ Add": the answer to "Which …?" (or someone new), for registerMatchPlayer.
+  const fielderPick = ev && ev.fielder && be.d.fielderAdded && ev.fielder.toLowerCase() === be.d.fielderAdded.toLowerCase() ? be.d.fielderPick || undefined : undefined;
   const addedSeq = res.added && res.added[0];
   const added = addedSeq != null ? ballContext(nm.innings[be.inn], addedSeq) : null;
   const addLine = added ? `<span class="arrow">+</span> ${ballChipHtml(added.ev)} <span class="hint">as ball ${escapeHtml(added.label)}</span>` : "";
@@ -372,7 +386,7 @@ function askBallEditConfirm(m, res, ev){
     confirmLabel: be.mode === "add" ? "Add ball" : be.mode === "remove" ? "Remove ball" : "Save change",
     onConfirm: () => {
       applyBallEdit(m, nm);
-      if (ev && ev.fielder) registerMatchPlayer(ev.fielder, nm.innings[be.inn].bowlingTeam);
+      if (ev && ev.fielder) registerMatchPlayer(ev.fielder, nm.innings[be.inn].bowlingTeam, fielderPick);
       if (pk.bowler) registerMatchPlayer(pk.bowler, nm.innings[be.inn].bowlingTeam);
       supplied.forEach(p => registerMatchPlayer(p.name, p.team));
     }
@@ -637,7 +651,9 @@ function renderBallEditModal(m){
   const isRunout = d.kind === "wicket" && d.wicketType === "runout";
   const needsFielder = d.kind === "wicket" && WICKET_FIELDER_TYPES.includes(d.wicketType) && !m.anonymous;
   const outAt = d.outEnd || d.endComingIn;
-  const fielderPool = pickPoolAll(inn.bowlingTeam).filter(n => !playerSideConflict(m, n, inn.bowlingTeam));
+  // This innings' bowlers too (a friendly's visitors aren't on any list), then the side's list.
+  const fielderPool = [...inn.bowling.order, ...pickPoolAll(inn.bowlingTeam)]
+    .filter((n, i, a) => a.findIndex(x => x.toLowerCase() === n.toLowerCase()) === i && !isUnnamedPlayer(n) && !playerSideConflict(m, n, inn.bowlingTeam));
   const needInn = be.need ? m.innings[be.need.inn] : null;
   const needPool = !be.need ? [] : be.need.kind === "batter"
     ? pickPoolAll(needInn.battingTeam).filter(n => !needInn.batting.order.some(x => x.toLowerCase() === n.toLowerCase()) && !playerSideConflict(m, n, needInn.battingTeam))
@@ -680,7 +696,7 @@ function renderBallEditModal(m){
       ${needsFielder ? `
         <div class="fielder-box">
           <div class="fielder-box-head"><label for="ball-edit-fielder">${d.wicketType === "stumped" ? "KEEPER" : "FIELDER"}</label></div>
-          ${renderNameCombo("", `id="ball-edit-fielder" name="fielder" maxlength="24" placeholder="Search players" value="${escapeHtml(d.fielder || "")}"`, fielderPool)}
+          ${renderNameCombo("", `id="ball-edit-fielder" name="fielder" maxlength="24" placeholder="Search, or type a new name" value="${escapeHtml(d.fielder || "")}"`, fielderPool, { strictTeam: inn.bowlingTeam })}
         </div>` : ""}
     `}`;
   /* Who faced it (the two batters recorded at the crease) and who bowled its

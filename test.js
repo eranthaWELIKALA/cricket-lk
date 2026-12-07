@@ -1651,6 +1651,85 @@ async function main(){
     win.eval(`state.match = null; state.snapshots = []; ui = defaultUi(); state.view = "home"; save(); render();`);
   }
 
+  // --- Edit ball and Catch up: the fielder is picked from the list or added, never a half-typed search ---
+  {
+    const doc = win.document;
+    const submit = id => doc.getElementById(id).dispatchEvent(new win.Event("submit", { bubbles: true, cancelable: true }));
+    const typeIn = (input, v) => { input.focus(); input.value = v; input.dispatchEvent(new win.Event("input", { bubbles: true })); };
+    const enterOn = input => { const k = new win.KeyboardEvent("keydown", { key: "Enter", bubbles: true, cancelable: true }); input.dispatchEvent(k); return k.defaultPrevented; };
+    const inn = () => win.eval("currentInnings(state.match)");
+    win.eval(`state.match = createMatch({ teamA: "Lions", teamB: "Tigers", oversLimit: 5, playersPerSide: 6, battingFirst: "A" });
+      state.match.squads = { A: ["A1", "A2", "A3", "A4"], B: ["Kusal Mendis", "B2", "B3"] }; state.snapshots = []; ui = defaultUi();
+      openInnings(currentInnings(state.match), "A1", "A2", "B2"); state.match.status = "live";
+      recordBall(currentInnings(state.match), { kind: "wicket", wicketType: "caught", fielder: "B3" }); afterBall(state.match);
+      sendInBatter(currentInnings(state.match), "A3"); save(); render();`);
+
+    // Edit ball: the caught ball's fielder box.
+    win.eval(`ui.matchMenu = "menu"; render();`);
+    doc.querySelector('#modal-root [data-action="open-edit-balls"]').click();
+    doc.querySelector('#modal-root [data-action="edit-ball"]').click();
+    let box = doc.getElementById("ball-edit-fielder");
+    assert(box && box.value === "B3" && box.dataset.strictTeam === "B", "Edit ball: the caught ball's fielder box shows who it was, and is a pick-or-add box");
+    typeIn(box, "Kus");
+    const list = box.closest(".combo").querySelector(".combo-list");
+    const shownOpts = () => [...list.querySelectorAll(".combo-opt")].filter(o => !o.hidden).map(o => o.textContent.trim());
+    assert(enterOn(box) && !doc.querySelector("#confirm-root .modal") && !list.hidden && shownOpts()[0] === "Kusal Mendis" && shownOpts().pop() === "+ Add “Kus”",
+      "Enter in it submits nothing: the list stays open with the match and '+ Add “Kus”': " + shownOpts().join("|"));
+    submit("ball-edit-form");
+    assert(/Pick the fielder from the list/.test(doc.querySelector("#modal-root .form-error").textContent) && !doc.querySelector("#confirm-root .modal") && inn().fielding.stats.B3.catches === 1,
+      "Save with half a name is refused, nothing changes");
+    box = doc.getElementById("ball-edit-fielder");
+    typeIn(box, "Kus");
+    box.closest(".combo").querySelector('.combo-opt[data-name="Kusal Mendis"]').click();
+    submit("ball-edit-form");
+    assert(/Change ball 0\.1\?/.test(doc.getElementById("confirm-root").textContent), "a name picked from the list goes on to the review");
+    doc.querySelector('#confirm-root [data-action="confirm-ok"]').click();
+    assert(inn().batting.stats.A1.howOut === "c Kusal Mendis b B2" && inn().fielding.stats["Kusal Mendis"].catches === 1 && !inn().fielding.stats.B3,
+      "...and saving credits them: " + inn().batting.stats.A1.howOut);
+    // + Add in Edit ball: asked first, then that's the fielder.
+    win.eval(`ui.matchMenu = "menu"; render();`);
+    doc.querySelector('#modal-root [data-action="open-edit-balls"]').click();
+    doc.querySelector('#modal-root [data-action="edit-ball"]').click();
+    typeIn(doc.getElementById("ball-edit-fielder"), "Sub One");
+    doc.getElementById("ball-edit-fielder").closest(".combo").querySelector('[data-action="combo-add"]').click();
+    assert(/Add Sub One\?/.test(doc.getElementById("confirm-root").textContent), "Edit ball: + Add asks about a name that isn't on the list");
+    win.eval("runConfirm()");
+    assert(doc.getElementById("ball-edit-fielder").value === "Sub One" && !doc.querySelector("#confirm-root .modal"), "...Add player: it's the box's name now");
+    submit("ball-edit-form");
+    doc.querySelector('#confirm-root [data-action="confirm-ok"]').click();
+    assert(inn().batting.stats.A1.howOut === "c Sub One b B2" && inn().fielding.stats["Sub One"].catches === 1, "...and saving credits them: " + inn().batting.stats.A1.howOut);
+
+    // Catch up: a dismissal's fielder box, added with + Add.
+    win.eval(`ui.ballEdit = null; ui.liveScorecard = false; ui.matchMenu = null; openCatchUp();`);
+    let f = doc.getElementById("catch-up-form");
+    const rowOf = name => [...f.querySelectorAll(".cu-bat")].find(r => (r.querySelector(".cu-name") || {}).textContent === name || (r.querySelector('[name^="bat_name_"]') || {}).value === name);
+    const a3 = rowOf("A3").dataset.i;
+    f.querySelector('[name="runs"]').value = "9"; f.querySelector('[name="wickets"]').value = "2"; f.querySelector('[name="overs"]').value = "1.0";
+    f.querySelector(`[name="bat_status_${a3}"]`).value = "out"; f.querySelector(`[name="bat_how_${a3}"]`).value = "caught"; f.querySelector(`[name="bat_bowler_${a3}"]`).value = "B2";
+    f.querySelector('[name="lastOver"]').value = "B2"; f.querySelector('[name="bowlerNow"]').value = ""; f.querySelector('[name="bowl_overs_0"]').value = "1";
+    doc.querySelector('#modal-root [data-action="catch-up-add"][data-kind="bat"]').click();
+    f = doc.getElementById("catch-up-form");
+    const fresh = [...f.querySelectorAll(".cu-bat")].pop().dataset.i;
+    f.querySelector(`[name="bat_name_${fresh}"]`).value = "A4";
+    const cuBox = () => doc.getElementById("catch-up-form").querySelector(`[name="bat_fielder_${a3}"]`);
+    typeIn(cuBox(), "Ne");
+    assert(cuBox().dataset.strictTeam === "B" && enterOn(cuBox()) && !doc.querySelector("#confirm-root .modal"), "Catch up: Enter in a fielder box submits nothing");
+    submit("catch-up-form");
+    assert(/A3's fielder: Pick the fielder from the list/.test(doc.querySelector("#catch-up-form .form-error").textContent) && !doc.querySelector("#confirm-root .modal"),
+      "the review won't start with half a name as the fielder: " + doc.querySelector("#catch-up-form .form-error").textContent);
+    typeIn(cuBox(), "New Guy");
+    cuBox().closest(".combo").querySelector('[data-action="combo-add"]').click();
+    assert(/Add New Guy\?/.test(doc.getElementById("confirm-root").textContent), "+ Add asks about a name that isn't on the list, like every other typed name");
+    win.eval("runConfirm()");
+    assert(cuBox().value === "New Guy" && doc.getElementById("catch-up-form").querySelector(`[name="bat_name_${fresh}"]`).value === "A4",
+      "...Add player: they're that row's fielder, and the rest of the form is kept");
+    submit("catch-up-form");
+    assert(/Update the score\?/.test(doc.getElementById("confirm-root").textContent), "the review goes ahead with an added fielder: " + (doc.querySelector("#catch-up-form .form-error") || {}).textContent);
+    doc.querySelector('#confirm-root [data-action="confirm-ok"]').click();
+    assert(inn().batting.stats.A3.howOut === "c New Guy b B2" && inn().fielding.stats["New Guy"].catches === 1, "...and it's recorded: " + inn().batting.stats.A3.howOut);
+    win.eval(`state.match = null; state.snapshots = []; ui = defaultUi(); state.view = "home"; save(); render();`);
+  }
+
   // --- records: career tallies, one-match bests, overs, team totals; the Records tab ---
   {
     const play = (m, ev) => { recordBall(currentInnings(m), ev); afterBall(m); };
